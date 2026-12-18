@@ -46,8 +46,76 @@ firstsignal cards --today
 firstsignal review                     # cards whose 30-day review is due
 ```
 
-Docker: `docker compose up -d` serves the UI on port 8000 (`FS_PORT`), mounts `./firstsignal.yaml`
-and `./data`, reads `.env` if present, and scans every `FS_INTERVAL` seconds.
+## Deploying to a server
+
+Docker Compose: one container and one data directory.
+
+```bash
+git clone <this repo> firstsignal && cd firstsignal
+cp firstsignal.example.yaml firstsignal.yaml   # must exist first, or Docker creates a directory in its place
+cp .env.example .env                           # keys, see below; set at least the two lines that follow
+mkdir -p data && sudo chown 1000:1000 data     # the process in the container is uid 1000 and writes here
+docker compose up -d --build
+```
+
+Two settings a server needs in `.env`:
+
+```bash
+FS_AUTH_USER=your-user
+FS_AUTH_PASS=a-long-password
+```
+
+This edition has no login system: whoever can reach the port is the operator and can change source
+settings and start scans. With both variables set, the whole site is behind HTTP basic auth (except
+`/healthz`). Without them, bind it to localhost or a private network only.
+
+- **Port**: 8000 by default, change with `FS_PORT`.
+- **Scan schedule**: `FS_INTERVAL` (seconds, default 3600); look-back window `FS_SINCE` (default `48h`).
+- **HTTPS**: basic auth sends the password in clear text, so put a TLS reverse proxy in front of anything
+  public. With Caddy this is enough, and the certificate is issued automatically:
+
+  ```
+  radar.example.com {
+      reverse_proxy 127.0.0.1:8000
+  }
+  ```
+
+  With Nginx, turn off response buffering for `/api/chat` (`proxy_buffering off`), or the chat panel's
+  streamed answers stall.
+- **Data**: everything is in `data/firstsignal.db` (SQLite); your private lists live in `data/` too.
+  Backing up means backing up that directory. Copying the file while it is being written can give an
+  incomplete copy; use `sqlite3 data/firstsignal.db ".backup data/backup.db"`, or `docker compose stop` first.
+- **Upgrading**: `git pull && docker compose up -d --build`. The schema upgrades itself at start-up.
+  A restart interrupts the scan in progress; the next one runs as usual.
+- **Checking on it**: `docker compose logs -f`; `curl http://127.0.0.1:8000/healthz`; the Sources page
+  shows whether each source succeeded in the last scan and why it failed.
+
+Without Docker: install as in "Run it locally" and keep
+`firstsignal serve --host 127.0.0.1 --port 8000 --interval 3600` running under systemd or similar.
+
+## How it works
+
+One scan:
+
+```
+fetch sources → store raw items → cluster into events → rule score → model judgement → Chinese-web diffusion check → cards / pushes / briefs
+```
+
+- **Clustering**: items with the same link, similar titles (Jaccard ≥ 0.6), or about the same model or
+  product topic become one event.
+- **Rule score**: a lens (`lenses/*.yaml`) gives points for freshness, revenue evidence, velocity, barrier,
+  demand, risk and spread. Every point comes with a reason.
+- **Model judgement**: events above the rule floor are read by an LLM; final score = 0.4 × rule score +
+  0.6 × model score. Verdicts are cached and an event is judged again only when it has clearly grown.
+  Without an LLM configured there is only the rule score.
+- **Diffusion check**: how much the Chinese web already mentions it; a lot means points off.
+- **Storage**: one Python process and one SQLite file, no other services. The frontend is plain ES modules
+  with no build step.
+
+The details of each step, the maximum of each score component, a code map and the tables are in
+[docs/architecture.md](docs/architecture.md) (in Chinese).
+
+## Development
 
 Tests: `pytest`. Frontend module check (needs Node):
 `node --experimental-vm-modules scripts/check_frontend.mjs src/firstsignal/web/static/js`.

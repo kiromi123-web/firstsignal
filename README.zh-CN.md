@@ -41,8 +41,65 @@ firstsignal cards --today
 firstsignal review                     # 到期需要复盘的卡片
 ```
 
-Docker：`docker compose up -d`，8000 端口（`FS_PORT` 可改），挂载 `./firstsignal.yaml` 和 `./data`，有 `.env` 就读取，
-每 `FS_INTERVAL` 秒扫描一次。
+## 部署到服务器
+
+用 Docker Compose，一个容器加一个数据目录。
+
+```bash
+git clone <本仓库> firstsignal && cd firstsignal
+cp firstsignal.example.yaml firstsignal.yaml   # 必须先有这个文件，否则 Docker 会把它建成一个目录
+cp .env.example .env                           # 填 key，见下文；至少设好下面两项
+mkdir -p data && sudo chown 1000:1000 data     # 容器里的进程是 uid 1000，要能写这个目录
+docker compose up -d --build
+```
+
+`.env` 里服务器必须设的两项：
+
+```bash
+FS_AUTH_USER=你的用户名
+FS_AUTH_PASS=一个长密码
+```
+
+开源版没有登录系统，能访问到端口的人就是管理员，可以改信源配置、看到你填的 key 是否已配置、触发扫描。
+这两项都设了以后整站走 HTTP 基本认证（`/healthz` 除外）。不设就只应该监听在本机或内网。
+
+- **端口**：默认 8000，用 `FS_PORT` 改。
+- **扫描频率**：`FS_INTERVAL`（秒，默认 3600）；回看窗口 `FS_SINCE`（默认 `48h`）。
+- **HTTPS**：基本认证的密码是明文传的，对外提供访问时前面要放一个带证书的反向代理。
+  用 Caddy 的话两行就够，证书自动申请：
+
+  ```
+  radar.example.com {
+      reverse_proxy 127.0.0.1:8000
+  }
+  ```
+
+  用 Nginx 要对 `/api/chat` 关掉响应缓冲（`proxy_buffering off`），否则「问问 AI」的流式输出会卡住。
+- **数据**：全部在 `data/firstsignal.db`（SQLite），私有名单也放 `data/` 下。
+  备份就是备份这个目录；库在写入时直接拷贝文件可能拷到不完整的状态，稳妥的做法是
+  `sqlite3 data/firstsignal.db ".backup data/backup.db"`，或者先 `docker compose stop` 再拷。
+- **升级**：`git pull && docker compose up -d --build`。表结构启动时自动升级。重启会打断正在跑的那一轮扫描，下一轮照常。
+- **看状态**：`docker compose logs -f`；`curl http://127.0.0.1:8000/healthz`；看板的「信源」页能看到每个信源上一轮成功还是失败、失败原因。
+
+不用 Docker 也可以：按「本地运行」装好，用 systemd 之类的工具守护 `firstsignal serve --host 127.0.0.1 --port 8000 --interval 3600`。
+
+## 架构与原理
+
+一轮扫描做的事：
+
+```
+信源抓取 → 存原始条目 → 聚类成事件 → 规则打分 → 模型研判 → 中文圈扩散检查 → 出卡片 / 推送 / 写简报
+```
+
+- **聚类**：同一个链接、标题相似（Jaccard ≥ 0.6）、或者在聊同一个模型 / 产品话题的内容并成一个事件。
+- **规则打分**：透镜（`lenses/*.yaml`）按新鲜度、收入证据、增速、门槛、需求、风险、扩散几项给分，每一分都带理由。
+- **模型研判**：规则分过线的事件交给大模型读原文再判一次，最终分 = 规则分 × 0.4 + 模型分 × 0.6。结论会缓存，事件没有明显变化就不重判。没配模型时只有规则分。
+- **扩散检查**：查这件事在中文圈已经被提到多少，提到的多就扣分。
+- **存储**：一个 Python 进程加一个 SQLite 文件，没有其他服务依赖。前端是原生 ES 模块，不需要构建。
+
+每一步的细节、分数各项的满分、代码地图和数据表说明见 [docs/architecture.md](docs/architecture.md)。
+
+## 开发
 
 测试：`pytest`。前端模块检查（需要 Node）：
 `node --experimental-vm-modules scripts/check_frontend.mjs src/firstsignal/web/static/js`。

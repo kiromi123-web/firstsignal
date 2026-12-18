@@ -1,0 +1,27 @@
+# Crypto board (加密货币): event intel, NOT trading advice. Self-use only (mainland compliance).
+name: crypto
+board: crypto
+categories:
+  安全事件: 30
+  上币: 28
+  下架: 22
+  监管: 24
+  资金异动: 18
+  热度异动: 14
+  交易所动态: 10
+  活动: 6
+  行业新闻: 8
+keywords:
+  安全事件: [hack, exploit, drained, stolen, attack, 被盗, 攻击, 漏洞]
+  上币: ["will list", listing, "lists ", 上线, 上币]
+  下架: [delist, "will remove", 下架]
+  监管: [SEC, CFTC, regulator, regulation, lawsuit, ban, ETF, 监管, 禁令]
+  资金异动: [outflow, inflow, TVL, liquidation, 爆仓]
+authority:
+  exchange_listings: 20
+  binance_ann: 20
+  defillama: 16
+  coingecko_trending: 10
+  crypto_news: 10
+  polymarket: 8        # bettors' odds, not a fact source
+routine: [sponsored, "price prediction", "price analysis"]

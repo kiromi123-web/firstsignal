@@ -1,0 +1,4 @@
+# Public Telegram channels read by the `telegram` source (t.me/s web preview, no key).
+# Copy to data/telegram_channels.txt. One channel per line: "<channel name> [board]  # note"
+# ([board] is optional, written without brackets: tech (default), cn, stocks or crypto).
+durov tech  # example: a public channel

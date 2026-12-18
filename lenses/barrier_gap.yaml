@@ -1,0 +1,200 @@
+# barrier_gap lens: overseas things that make money / get hype but are hard
+# for Chinese users to reach directly (access, operation, payment, policy).
+name: barrier_gap
+version: 1
+
+weights:
+  freshness: 25
+  evidence: 20
+  velocity: 15
+  barrier: 20
+  demand: 10
+  risk: 10
+  # topic events only: cross-source breadth + diffusion into Chinese mass platforms
+  spread: 10
+
+penalties:
+  # events with no barrier, money or demand hit: fresh + fast alone is not a gap
+  no_gap_signal: 15
+
+keywords:
+  access_barrier:
+    - waitlist
+    - invite only
+    - invite-only
+    - us-only
+    - us only
+    - not available in your region
+    - unsupported region
+    - unsupported country
+    - region locked
+    - geo-restricted
+    - early access
+    - private beta
+    - closed beta
+    - requires a us phone
+    - 邀请码
+    - 不支持中国
+    - 锁区
+    - mac-only
+    - mac only
+    - macos only
+    - only on mac
+    - 仅支持 mac
+    - 仅限 mac
+  operation_barrier:
+    - self-host
+    - self-hosted
+    - docker
+    - kubernetes
+    - gpu
+    - cuda
+    - fine-tune
+    - api key
+    - cli
+    - command line
+    - deploy
+    - 部署
+    - 本地运行
+  payment_barrier:
+    # bare "stripe" fires on company name-drops; require payment context
+    - stripe only
+    - requires stripe
+    - stripe account
+    - stripe atlas
+    - credit card
+    - us bank
+    - paypal only
+    - foreign card
+    - 信用卡
+    - 外卡
+  money_evidence:
+    - mrr
+    - arr
+    - revenue
+    # dollar amounts only count with magnitude: $12k, $1.5m, $1,200, $5000 (a bare "$" does not)
+    - 're:\$\s?\d+(?:\.\d+)?\s?(?:k|m|mm|b|million|billion)(?![a-z])'
+    - 're:\$\d{1,3}(?:,\d{3})+'
+    - 're:\$\d{4,}'
+    - first sale
+    - first customer
+    - paying customers
+    - paid users
+    - profitable
+    - stripe dashboard
+    - sold for
+    - acquired
+    - 收入
+    - 营收
+  funding_noise:               # investor money ≠ customers paying; neutralizes $ amounts in money_evidence
+    - raises
+    - raised
+    - funding round
+    - seed round
+    - series a
+    - series b
+    - series c
+    - valuation
+    - lands $
+    - for sale -               # marketplace listing: the asking price is not revenue (MRR/revenue words still count)
+    - 融资
+    - 估值
+  service_demand:
+    - is there a tool
+    - looking for
+    - anyone know
+    - how do i
+    - need help
+    - would pay
+    - alternative to
+    - 求推荐
+    - 有没有
+  zh_demand:                   # 中文圈门槛差需求（V2EX / linux.do），溯源研究里最早的国内温度计
+    - 中转
+    - 代充
+    - 代付
+    - 绑卡
+    - 虚拟卡
+    - 被封
+    - 封号
+    - 风控
+    - 怎么付款
+    - 付款失败
+    - 拼车
+    - 车友
+    - 一键部署
+    - 怎么用
+    - 用不了
+    - 不支持中国
+    - 倍率
+    - 号池
+    - 镜像站
+    - 邀请码
+  policy_change:
+    - usage policy
+    - terms of service
+    - pricing change
+    - price increase
+    - price change
+    - new pricing
+    - pricing update
+    - rate limit
+    - effective date
+    - deprecated
+    - deprecation
+    - sunsetting
+    - will be sunset
+    - end of life
+    - supported countries
+    - distillation
+    - reseller
+    - resale
+    - chinese-controlled
+    - 政策
+    - 涨价
+  late_signal:
+    - course
+    - tutorial
+    - "make $"
+    - passive income
+    - side hustle
+    - get rich
+    - 月入
+    - 教程
+    - 课程
+    - 副业
+
+risk:
+  # each hit removes points from the 10-point risk component
+  flagged:
+    - scrape
+    - bypass
+    - jailbreak
+    - account sharing
+    - 代充
+    - 共享账号
+    - 运回国
+    - 资金出境
+    - 日抛号
+    - 子母号
+    - 羊毛号
+    - 批量注册
+    - team bug
+    - k12
+    - 接码
+    - 换汇
+    - 外汇额度
+  # any hit drops the event entirely
+  severe:
+    - 地下钱庄
+    - 对敲
+    - crack
+    - cracked
+    - stolen
+    - fraud
+    - carding
+    - money laundering
+    - 跑分
+    - 洗钱
+    - 黑卡
+    - 盗号

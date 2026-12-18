@@ -1,0 +1,4 @@
+# YouTube channels read by the `youtube` source (channel RSS, no key).
+# Copy to data/youtube_channels.txt. One channel per line: "<channel id> [board]  # note"
+# ([board] is optional, written without brackets).
+UC_x5XG1OV2P6uZZ5FSM9Ttw tech  # example: Google for Developers

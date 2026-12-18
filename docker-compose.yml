@@ -1,0 +1,18 @@
+services:
+  firstsignal:
+    build: .
+    image: firstsignal:latest
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      FS_INTERVAL: ${FS_INTERVAL:-3600}   # seconds between scheduled scans; 立即扫描 in the UI runs one now
+      FS_SINCE: ${FS_SINCE:-48h}
+    ports:
+      - "${FS_PORT:-8000}:8000"
+    volumes:
+      - ./firstsignal.yaml:/app/firstsignal.yaml:ro
+      - ./data:/app/data
+    # Web UI + JSON API at http://localhost:8000; a failed scan is logged and the scheduler continues.
+    command: ["serve", "--host", "0.0.0.0", "--port", "8000", "--config", "/app/firstsignal.yaml"]

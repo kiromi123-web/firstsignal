@@ -1,0 +1,48 @@
+# Stocks board (美股 / 港股 / A 股): event intel, NOT investment advice.
+# Score = category weight + source authority + freshness + cross-source confirmation + heat − routine penalty.
+name: stocks
+board: stocks
+categories:            # label: points  (labels come from sources' category_hint or the keywords below)
+  破产重整: 32
+  财报重述: 30
+  监管处罚: 28
+  退市风险: 26
+  并购重组: 26
+  内幕消息: 24
+  停复牌: 22
+  业绩预告: 22
+  安全事件: 22
+  控制权变更: 22
+  业绩财报: 18
+  重大合同: 18
+  股价异动: 18
+  增发配售: 16
+  重大交易: 14
+  IPO: 14
+  重组裁员: 14
+  资产减值: 14
+  高管变动: 12
+  增持回购: 12
+  减持: 12
+  审计变更: 12
+  经营更新: 10
+  诉讼仲裁: 10
+  宏观政策: 20
+  股权激励: 6
+  股东权益变更: 6
+  其他披露: 4
+keywords:              # fallback when a source gave no category_hint (news feeds)
+  宏观政策: [FOMC, "federal funds rate", "monetary policy", "interest rate", "rate decision", 降息, 加息, 利率决议]
+  监管处罚: ["charges", "settles", "enforcement", "fraud", 立案, 处罚]
+  并购重组: [acquire, acquisition, merger, takeover, 收购, 并购]
+  IPO: [IPO, "initial public offering", listing, 上市]
+authority:             # source → points (max 20)
+  sec_edgar: 20
+  hkex_news: 20
+  cninfo: 20
+  nasdaq_halts: 18
+  price_moves: 14
+  polygon_movers: 14
+  market_news: 14
+  polymarket: 8        # bettors' odds, not a fact source
+routine: [Item 9.01, 例行, 更正, 补充, 延迟寄发, delay in despatch, 通函延迟]

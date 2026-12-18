@@ -1,0 +1,30 @@
+# 国内热点 board: what mainland China is talking about right now, and can it be turned into money
+# (content angle, product, e-commerce, service) — judged by the LLM, ranked here by heat × reach.
+name: cn
+board: cn
+categories:
+  科技数码: 24
+  财经商业: 24
+  消费购物: 22
+  社会民生: 12
+  娱乐文化: 14
+  游戏动漫: 16
+  体育健康: 12
+  政策监管: 24
+  其他: 8
+keywords:
+  科技数码: [AI, 大模型, 机器人, 芯片, 手机, 华为, 苹果, 小米, 算力, 智能, 科技, 发布会, 鸿蒙, DeepSeek, 豆包, 元宝, 智能体]
+  财经商业: [A股, 港股, 美股, 涨停, 跌停, 降息, 加息, 央行, 财报, 营收, 融资, IPO, 上市, 收购, 外围, 汇率, 人民币, 黄金, 油价]
+  消费购物: [双十一, 双12, 年货, 带货, 直播间, 价格, 涨价, 降价, 抢购, 平替, 爆款, 外卖, 补贴, 618, 茅台]
+  政策监管: [国务院, 发改委, 工信部, 网信办, 证监会, 监管, 新规, 政策, 通知, 办法, 条例, 立案, 处罚]
+  游戏动漫: [游戏, 实机, 手游, 主机, Steam, 原神, 二次元, 动画, 番剧]
+  娱乐文化: [官宣, 电影, 票房, 综艺, 演唱会, 明星, 剧]
+  体育健康: [比赛, 夺冠, 国足, 奥运, 健康, 医保, 疫苗]
+authority:
+  wallstcn_live: 16
+  thepaper_hot: 14
+  toutiao_hot: 12
+  baidu_hot: 12
+  douyin_hot: 10
+  bilibili_hot: 10
+routine: [广告, 抽奖]

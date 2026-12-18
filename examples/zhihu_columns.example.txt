@@ -1,0 +1,3 @@
+# 知乎专栏, read by the `zhihu_columns` source. Copy to data/zhihu_columns.txt.
+# One column per line: "<column id> [board]  # note" ([board] optional, without brackets).
+example-column-id tech  # replace with a real column id

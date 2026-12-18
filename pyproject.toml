@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "firstsignal"
+version = "0.1.0"
+description = "Open-source intelligence radar detecting barrier gaps in overseas money and hype."
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+dependencies = [
+    "httpx",
+    "pydantic>=2",
+    "PyYAML",
+    "typer",
+    "fastapi",
+    "uvicorn[standard]",
+]
+
+[project.scripts]
+firstsignal = "firstsignal.cli:app"
+
+[project.optional-dependencies]
+dev = ["pytest"]
+# 问问 AI side panel via DeepSeek Harness (developer preview: pinned, expect breaking changes)
+chat = ["deepseek-harness-sdk==0.2.3a3"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"firstsignal.web" = ["static/*", "static/**/*"]
+"firstsignal" = ["prompts/*.txt"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

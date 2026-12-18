@@ -1,0 +1,3 @@
+# X accounts read by the `x` source (needs X_BEARER_TOKEN). Copy to data/x_watchlist.txt and fill in your own.
+# One account per line: "<numeric user id>  # @handle". Lines starting with # are ignored.
+12  # @jack

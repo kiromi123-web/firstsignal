@@ -1,0 +1,166 @@
+# FirstSignal config. Copy to firstsignal.yaml and edit.
+# Secrets never live here — put them in .env (see .env.example).
+
+db: data/firstsignal.db        # SQLite file (FS_DB env overrides)
+lens: barrier_gap              # name in lenses/ or a path to a lens YAML
+llm: true                      # enrich cards only if FS_LLM_* env vars are set
+
+thresholds:
+  min_score: 60                # >= this: full card, pushed immediately
+  candidate_score: 50          # 50–60: once-a-day candidate digest (FS_DIGEST_HOUR, Beijing time, default 8)
+  max_cards: 5                 # per run
+
+sources:
+  - name: hackernews           # no key needed (Algolia HN Search API)
+    params:
+      keywords: [waitlist, MRR, self-hosted, API pricing, open source, "Show HN"]
+      hits_per_page: 100
+
+  - name: github               # no key needed; GITHUB_TOKEN raises limits + enables surge & README checks
+    params:
+      min_stars: 50
+      topics: [llm, ai-agents, self-hosted]
+      keywords: [one-click deploy, unofficial api, wrapper, api proxy, relay, alternative to]
+      watch_days: 14             # re-check stars of repos first seen in the last N days
+      watch_limit: 150           # max repos re-checked per run
+      surge_min_per_day: 50      # 24h star gain/day to count as a surge (and >= 2x lifetime avg)
+      readme_limit: 60           # new READMEs checked for Chinese per run
+
+  - name: policy_watch         # diffs official policy/pricing pages; first run = baseline
+    params: {}                 # default pages: OpenAI / Anthropic / Gemini region + usage policies
+
+  - name: huggingface          # no key needed; HF_TOKEN optional (higher limits)
+    params:
+      kinds: [models, spaces]
+      limit: 50
+
+  - name: producthunt          # no key → public feed; PRODUCTHUNT_TOKEN → GraphQL with vote counts
+    params: {}
+
+  - name: appstore             # no key; US top-free/paid/grossing, AI apps only, rank snapshots
+    params:
+      country: us
+
+  - name: v2ex                 # no key → hot/latest; V2EX_TOKEN → also nodes openai/claude/...
+    params: {}
+
+  - name: linuxdo              # Discourse 公开 RSS（今日热门 + 最新；JSON 被 CF 挡）；被限流自动冷却 3h，不绕过
+    params: {}
+
+  - name: rss                  # any RSS/Atom feed (RSSHub works as an external service)
+    params:
+      feeds:
+        - {url: "https://openai.com/news/rss.xml", layer: fact}
+        - {url: "https://huggingface.co/blog/feed.xml", layer: fact}
+        - {url: "https://simonwillison.net/atom/everything/", layer: primary}
+        # 带收入数字的源（2026-12-17 从生产机验证过：200、有近期条目）
+        - {url: "https://trends.vc/feed/", layer: primary}              # 小生意拆解，标题常带年收入
+        - {url: "https://nichepursuits.com/feed/", layer: primary}      # 个人项目收入故事
+        - {url: "https://www.sideprojectors.com/rss", layer: primary}   # 项目转让挂牌（要价 ≠ 收入，见 lens 的 funding_noise）
+
+  - name: reddit               # official OAuth API; needs REDDIT_CLIENT_ID/SECRET/USER_AGENT
+    params:
+      subreddits: [SaaS, SideProject, indiehackers, LocalLLaMA, selfhosted, ChatGPT, Entrepreneur]
+
+  - name: x                    # official API v2; needs X_BEARER_TOKEN (pay-per-read: ~$0.005/post)
+    params:
+      user_ids: []
+      user_ids_file: data/x_watchlist.txt   # curated list, kept out of git: "<id>  # @handle" per line
+      exclude: [retweets, replies]
+      searches: []               # recent-search API, billed per post read; each query has its own cadence & cap:
+        # - name: first-revenue
+        #   q: '("first paying customer" OR MRR) (AI OR agent) -is:retweet lang:en'
+        #   every_hours: 6
+        #   max_results: 15
+
+  - name: metaads              # Meta Ad Library API; needs META_ADS_TOKEN
+    params:
+      keywords: [AI]
+      countries: [US]
+
+  - name: reddit_arctic      # Reddit 新帖，经 Arctic Shift 研究存档（延迟约几分钟，免 key；仅自用，商用前移除）
+    params: {}                 # 默认 14 个版块：SaaS SideProject indiehackers microsaas Entrepreneur …
+  - name: brave_search       # Brave Search API：低频补 Reddit / Indie Hackers（索引延迟数天；免费额度 ≈1000 次/月）
+    params: {}                 # 默认 2 组 Indie Hackers 查询，12h 一次 ≈ 120 次/月
+  # ── 国内信源：只收各平台公开热榜/快讯，不抓用户内容（微博 403、小红书不接；知乎只用免登录的热榜/专栏） ──
+  - name: zhihu_hot          # 知乎热榜（App 接口，免登录）；2h 一次，遇 unhuman 风控冷却 6h
+    params: {}
+  - name: zhihu_columns      # 知乎专栏新文章；名单放 data/zhihu_columns.txt：每行「专栏ID [板块]」
+    params: {columns_file: data/zhihu_columns.txt}
+  - name: baidu_hot
+    params: {}
+  - name: douyin_hot
+    params: {}
+  - name: toutiao_hot
+    params: {}
+  - name: bilibili_hot
+    params: {}
+  - name: thepaper_hot
+    params: {}
+  - name: wallstcn_live      # 华尔街见闻 7×24
+    params: {}
+  - name: juejin_hot         # 掘金技术热榜（科技板块）
+    params: {}
+  - name: cn_tech_news       # IT之家/少数派/虎嗅/量子位/InfoQ/开源中国/雷峰网/爱范儿/人人都是PM/小众软件/蓝点网/阮一峰（科技板块）
+    params: {}
+  # ── 更多海外信源 ──
+  - name: google_news        # 关键词新闻搜索（中英文），自建板块的主力
+    params: {}
+  - name: techmeme
+    params: {}
+  - name: lobsters
+    params: {}
+  - name: devto
+    params: {tags: [ai, saas, startup, sideprojects]}
+  - name: arxiv
+    params: {queries: ['cat:cs.AI AND abs:"agent"']}
+  - name: gdelt              # 全球新闻库，限速 1 次/5 秒
+    enabled: false
+    params: {}
+  - name: telegram           # 公开频道（t.me/s 网页预览）；名单放 data/telegram_channels.txt：每行「频道名 [板块]」
+    params: {channels_file: data/telegram_channels.txt}
+  - name: youtube            # 频道 RSS；名单放 data/youtube_channels.txt：每行「channel_id [板块]  # 备注」
+    params: {channels_file: data/youtube_channels.txt}
+  # ── 股票板块（美股 / 港股 / A 股）：只做事件情报，不做投资建议 ──
+  - name: sec_edgar          # SEC EDGAR 最新 8-K（美股一手披露）
+    params: {forms: ["8-K"], count: 100}
+  - name: nasdaq_halts       # Nasdaq 停牌（默认跳过 5 分钟波动熔断）
+    params: {}
+  - name: hkex_news          # 港交所披露易（过滤回购日报等例行公告）
+    params: {}
+  - name: cninfo             # 巨潮资讯 沪深 A 股重大事项公告
+    params: {columns: [sse, szse], pages: 6}
+  - name: market_news        # 美联储 / SEC / 港交所新闻稿
+    params: {}
+  - name: price_moves        # 股价异动：只查近 72h 公告里出现过的标的（放在公告类信源之后）
+    params:
+      lookback_hours: 72
+      watchlist: [US:NVDA, US:TSLA, US:AAPL, US:MSFT, US:META, US:GOOGL, US:AMZN, HK:00700, HK:09988, HK:03690, HK:01810, HK:09992]
+  - name: polygon_movers     # 美股全市场日线异动（需 POLYGON_API_KEY，免费注册）
+    params: {min_pct: 20, top: 25}
+  # ── 加密货币板块：仅自用（中国大陆禁止虚拟货币相关业务活动） ──
+  - name: exchange_listings  # Coinbase / OKX / Upbit 新上币（交易对列表对比，首次运行建基线）
+    params: {}
+  - name: binance_ann        # 币安公告：上币 / 下架
+    params: {}
+  - name: coingecko_trending # CoinGecko 热搜（排除市值前 10）
+    params: {}
+  - name: defillama          # 安全事件 + TVL 异动
+    params: {}
+  - name: crypto_news        # CoinDesk / The Block
+    params: {}
+  # ── 预测市场：公开只读接口，无需密钥；只读数据，不下注。tags 是 Polymarket 自己的分类，仅用作抓取筛选 ──
+  - name: polymarket         # 新开盘的问题 + 概率一天内大幅变动的市场；AI/科技类只作已有话题的佐证
+    params:
+      tags: [ai, tech, business, economy, finance, crypto]
+      min_liquidity: 1000    # 新开盘：挂单资金低于此数（美元）的不收
+      min_move: 0.08         # 概率异动：一天变动 ≥ 8 个点，且该市场 24 小时成交 ≥ min_move_volume
+      min_move_volume: 3000
+
+sinks:
+  - stdout
+  - name: markdown             # data/cards/YYYY-MM-DD/<score>-<slug>.md
+    dir: data/cards
+  - telegram                   # FS_TG_BOT_TOKEN + FS_TG_CHAT_ID, else skipped
+  - feishu                     # FS_FEISHU_WEBHOOK, else skipped
+  - webhook                    # FS_WEBHOOK_URL, else skipped

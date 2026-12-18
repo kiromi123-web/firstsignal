@@ -1,0 +1,124 @@
+/* FirstSignal — base: tokens, reset, background, topbar, layout */
+:root {
+  --bg: #05070d;
+  --bg-2: #0a0f1c;
+  --panel: rgba(17, 24, 39, 0.55);
+  --panel-solid: #0e1424;
+  --panel-hover: rgba(24, 33, 54, 0.7);
+  --border: rgba(148, 163, 184, 0.12);
+  --border-strong: rgba(148, 163, 184, 0.22);
+  --text: #e6edf7;
+  --text-2: #a7b3c6;
+  --muted: #6b7a90;
+  --accent-1: #10b981;
+  --accent-2: #06b6d4;
+  --accent: linear-gradient(135deg, var(--accent-1), var(--accent-2));
+  --green: #34d399;
+  --amber: #fbbf24;
+  --slate: #94a3b8;
+  --red: #f87171;
+  --blue: #60a5fa;
+  --violet: #a78bfa;
+  --pink: #f472b6;
+  --orange: #fb923c;
+  --radius: 14px;
+  --radius-sm: 9px;
+  --shadow: 0 10px 30px -12px rgba(0, 0, 0, 0.6), 0 0 0 1px var(--border);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --font: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", Roboto,
+    "Helvetica Neue", Arial, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+    "Noto Sans CJK SC", "Source Han Sans SC", sans-serif;
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, "Liberation Mono",
+    "PingFang SC", "Microsoft YaHei", monospace;
+  color-scheme: dark;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; min-height: 100vh; background: var(--bg); color: var(--text);
+  font: 14px/1.6 var(--font); -webkit-font-smoothing: antialiased;
+  display: flex; flex-direction: column;
+}
+a { color: inherit; text-decoration: none; }
+button, input, select { font: inherit; color: inherit; }
+svg { display: block; }
+::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--slate) 18%, transparent); border-radius: 10px; }
+.muted { color: var(--muted); }
+.mono { font-family: var(--mono); }
+.grad-text {
+  background: var(--accent); -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+
+/* background */
+.bg-grid, .bg-glow { position: fixed; inset: 0; pointer-events: none; z-index: 0; }
+.bg-grid {
+  background-image: linear-gradient(color-mix(in srgb, var(--slate) 4.5%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--slate) 4.5%, transparent) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: radial-gradient(ellipse 80% 60% at 50% 0%, #000 30%, transparent 80%);
+  -webkit-mask-image: radial-gradient(ellipse 80% 60% at 50% 0%, #000 30%, transparent 80%);
+}
+.bg-glow {
+  background: radial-gradient(600px 300px at 15% -5%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 70%),
+    radial-gradient(700px 360px at 85% -10%, color-mix(in srgb, var(--accent) 14%, transparent), transparent 70%),
+    radial-gradient(900px 500px at 50% 110%, color-mix(in srgb, var(--accent) 6%, transparent), transparent 70%);
+}
+
+/* layout */
+.container { width: 100%; max-width: 1240px; margin: 0 auto; padding: 0 24px; position: relative; z-index: 1; }
+main.container { flex: 1; padding-top: 28px; padding-bottom: 40px; }
+.footer {
+  display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding-top: 18px; padding-bottom: 28px; color: var(--muted); font-size: 12px;
+  border-top: 1px solid var(--border);
+}
+
+/* topbar */
+.topbar {
+  position: sticky; top: 0; z-index: 20;
+  background: color-mix(in srgb, var(--bg) 72%, transparent); border-bottom: 1px solid var(--border);
+  backdrop-filter: saturate(160%) blur(14px); -webkit-backdrop-filter: saturate(160%) blur(14px);
+}
+.topbar-inner {
+  max-width: 1240px; margin: 0 auto; padding: 12px 24px;
+  display: flex; align-items: center; gap: 20px;
+}
+.brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.brand-mark {
+  width: 36px; height: 36px; border-radius: 10px; flex: none; display: grid; place-items: center;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 18%, transparent), color-mix(in srgb, var(--accent) 18%, transparent));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent), 0 0 24px -6px color-mix(in srgb, var(--accent) 60%, transparent);
+  color: var(--link);
+}
+.brand-mark svg { width: 22px; height: 22px; }
+.brand-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.brand-name { font-weight: 650; letter-spacing: 0.01em; white-space: nowrap; }
+.brand-dot { color: var(--accent-2); }
+.brand-tagline { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nav { display: flex; gap: 4px; margin-left: auto; }
+.nav a {
+  display: flex; align-items: center; gap: 7px; padding: 7px 12px; border-radius: 8px;
+  color: var(--text-2); font-size: 13.5px; transition: all 0.2s var(--ease);
+}
+.nav a svg { width: 16px; height: 16px; opacity: 0.8; }
+.nav a:hover { color: var(--text); background: color-mix(in srgb, var(--slate) 8%, transparent); }
+.nav a.active { color: var(--text); background: color-mix(in srgb, var(--accent) 12%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent); }
+.nav a.active svg { color: var(--green); opacity: 1; }
+
+@media (max-width: 900px) {
+  .brand-tagline { display: none; }
+  .topbar-inner { flex-wrap: wrap; gap: 10px 14px; padding: 10px 16px; }
+  .nav { order: 3; width: 100%; margin-left: 0; overflow-x: auto; }
+  #run-btn { margin-left: auto; }
+  .container { padding: 0 16px; }
+}
+@media (max-width: 480px) {
+  .brand-name { font-size: 13.5px; }
+  .nav a { padding: 6px 10px; font-size: 13px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}

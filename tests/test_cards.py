@@ -88,5 +88,6 @@ def test_llm_triage_blends_score_and_anthropic_format(monkeypatch):
     extra = llm.enrich(ev, bd, client=httpx.Client(transport=httpx.MockTransport(handler)))
     assert seen == {"url": "https://api.anthropic.com/v1/messages", "key": "k"}
     llm.blend(bd, extra)
-    assert bd.total == round(0.4 * rule + 0.6 * 90, 1)
+    assert bd.total == round(min(100.0, 90 + llm.rule_nudge(rule)), 1)  # the verdict decides, rules nudge ±6
+    assert bd.components["llm"] == 90.0 and bd.components["rule"] == round(rule, 1)
     assert bd.barrier_type == "访问门槛" and bd.reasons[0].startswith("LLM 研判")

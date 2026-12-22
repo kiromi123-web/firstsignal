@@ -407,10 +407,10 @@ class Follows:
         if any(a["platform"] == platform and a["handle"] == handle for a in mine):
             raise FollowError("你已经在跟踪这个账号了")
         if len(mine) >= lim["follows"]:
-            raise FollowError(f"当前套餐最多跟踪 {lim['follows']} 个账号，升级套餐可以跟踪更多", 403)
+            raise FollowError(f"每人最多跟踪 {lim['follows']} 个账号", 403)
         if platform == "x" and sum(a["platform"] == "x" for a in mine) >= lim["follows_x"]:
-            raise FollowError("当前套餐不含 X 账号跟踪" if lim["follows_x"] == 0
-                              else f"当前套餐最多跟踪 {lim['follows_x']} 个 X 账号", 403)
+            raise FollowError("目前不含 X 账号跟踪" if lim["follows_x"] == 0
+                              else f"每人最多跟踪 {lim['follows_x']} 个 X 账号", 403)
         row = self.conn.execute("SELECT * FROM follow_accounts WHERE platform=? AND handle=?", (platform, handle)).fetchone()
         if row is None:
             info = resolve(platform, handle, client)

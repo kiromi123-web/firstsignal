@@ -21,6 +21,7 @@ REGION_LOCK_PTS = 8  # new capability from a vendor that does not serve mainland
 COPY_GAP_PTS = 12  # "someone overseas is paid for X, nobody does it in Chinese yet"
 TOPIC_SHARE_MIN_ITEMS = 20
 TOPIC_PENALTY_SHARE = 0.05
+RISK_TAG = "风险标签："  # risk words go on the card as a tag (no points since 2026-12-20)
 CLONE_PTS = 4  # per open-source alternative of a topic: the barrier is real enough that people rebuild it
 CLONE_MAX = 12
 ZH_SPREAD = {"douyin_hot", "zhihu_hot", "v2ex", "bilibili_hot", "weibo_hot", "xiaohongshu", "baidu_hot",
@@ -64,16 +65,6 @@ class Lens:
     def event_text(cls, event: Event) -> str:
         return "\n".join(t for it in event.items if (t := cls.item_text(it)))
 
-    def _without_risky_posts(self, event: Event) -> tuple[Event, int]:
-        """A topic is many independent posts: one "跑分"/"fraud" post must not drop the whole topic."""
-        if not event.canonical_key.startswith("topic:"):
-            return event, 0
-        bad = [i for i, it in enumerate(event.items) if self._match(self.item_text(it), self.severe)]
-        if not bad or len(bad) * 2 >= len(event.items):
-            return event, 0
-        keep = [it for i, it in enumerate(event.items) if i not in set(bad)]
-        return event.model_copy(update={"items": keep}), len(bad)
-
     def hits(self, event: Event) -> dict[str, list[str]]:
         text = self.event_text(event)
         out = {g: self._match(text, pats) for g, pats in self.groups.items()}
@@ -101,12 +92,11 @@ class Lens:
         return BARRIER_GROUPS[best] if scores[best] > 0 else "无"
 
     def score(self, event: Event, store=None, now: datetime | None = None) -> ScoreBreakdown | None:
-        """Score an event; returns None if a severe-risk keyword is present (drop)."""
+        """Score an event. Risk words (risk.flagged / risk.severe) are tags only: since 2026-12-20 no topic is
+        dropped, thinned out or marked down for what it is about (a severe word used to drop the event, a
+        flagged one took 4 points off the risk component)."""
         now = aware(now or datetime.now(timezone.utc))
-        event, n_risky = self._without_risky_posts(event)
         h = self.hits(event)
-        if h["risk_severe"]:
-            return None
         w = self.weights
         comp: dict[str, float] = {}
         reasons: list[str] = []
@@ -149,7 +139,10 @@ class Lens:
         if locked:
             bar += REGION_LOCK_PTS
             who = f"（{meta['vendor']}）" if meta.get("vendor") else ""
-            reasons.append(f"门槛：{display(topic, meta)} 为境外厂商{who}产品，不对中国大陆直接提供服务（+{REGION_LOCK_PTS}）")
+            if meta.get("theme"):
+                reasons.append(f"门槛：{display(topic, meta)}——{meta.get('vendor') or '境外 AI 厂商'}不对国内直接提供服务（+{REGION_LOCK_PTS}）")
+            else:
+                reasons.append(f"门槛：{display(topic, meta)} 为境外厂商{who}产品，不对国内直接提供服务（+{REGION_LOCK_PTS}）")
         alts = (meta.get("alts") or []) if topic else []
         if alts:
             pts = min(CLONE_MAX, CLONE_PTS * len(alts))
@@ -173,9 +166,9 @@ class Lens:
         if topic:
             comp["spread"] = min(self._spread(meta, event, reasons), w.get("spread", 10))
 
-        comp["risk"] = max(0, w.get("risk", 10) - 4 * len(h["risk_flagged"]))
-        if h["risk_flagged"]:
-            reasons.append(f"风险：涉及 {'、'.join(h['risk_flagged'])}（-{4 * len(h['risk_flagged'])}）")
+        comp["risk"] = float(w.get("risk", 10))
+        if (tags := h["risk_flagged"] + h["risk_severe"]):
+            reasons.append(f"{RISK_TAG}{'、'.join(tags)}（标签，不扣分）")
 
         pen: dict[str, float] = {}
         if h.get("late_signal"):
@@ -185,8 +178,6 @@ class Lens:
             pen["no_gap_signal"] = -self.no_signal_penalty  # fresh + fast alone is not a gap
             reasons.append(f"无门槛/收入/需求信号（-{self.no_signal_penalty:.0f}）")
 
-        if n_risky:
-            reasons.append(f"风控：话题内 {n_risky} 条帖子含高风险词，已剔除后计分")
         total = max(0.0, min(100.0, sum(comp.values()) + sum(pen.values())))
         btype = self.classify(event, h)
         if btype == "无" and locked:

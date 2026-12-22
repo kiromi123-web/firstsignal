@@ -33,9 +33,15 @@ categories:            # label: points  (labels come from sources' category_hint
   其他披露: 4
 keywords:              # fallback when a source gave no category_hint (news feeds)
   宏观政策: [FOMC, "federal funds rate", "monetary policy", "interest rate", "rate decision", 降息, 加息, 利率决议]
-  监管处罚: ["charges", "settles", "enforcement", "fraud", 立案, 处罚]
+  监管处罚: ["charges", "settles", "enforcement", "fraud", 立案, 处罚, antitrust, probe, investigation, fined, lawsuit]
   并购重组: [acquire, acquisition, merger, takeover, 收购, 并购]
   IPO: [IPO, "initial public offering", listing, 上市]
+  # English wire headlines (telegram / FinancialJuice) carry no category hint: without these, "Micron Q1 Earnings"
+  # or "Nvidia proposes new revenue-sharing terms to cloud providers" scored 8 and never reached the judge (2026-12-20)
+  业绩财报: [earnings, " EPS ", guidance, "quarterly results", revenue]
+  重大合同: [agreement, contract, " deal"]
+  经营更新: ["business model", "price hike", "raises prices", "cuts prices", shipments, deliveries]
+  重组裁员: [layoffs, "job cuts", restructuring]
 authority:             # source → points (max 20)
   sec_edgar: 20
   hkex_news: 20
@@ -44,5 +50,89 @@ authority:             # source → points (max 20)
   price_moves: 14
   polygon_movers: 14
   market_news: 14
+  telegram: 14         # FinancialJuice: a fast wire, same weight as market_news (was the default 8)
   polymarket: 8        # bettors' odds, not a fact source
 routine: [Item 9.01, 例行, 更正, 补充, 延迟寄发, delay in despatch, 通函延迟]
+# A halt card is worth what is known about WHY trading stopped, not the stop itself. On 2026-12-21, 12 of the top
+# 16 cards were Nasdaq M1 notices: 停复牌 +22, authority +18, freshness +15 = 55 each, with nothing but a code.
+# Only events holding a 停复牌 notice are touched (markets.MarketLens.halt):
+#   stated       the exchange's code or the notice's title gives the cause → 停复牌 at its full weight, as before
+#   undisclosed  no cause in the notice. Standing alone (no filing / announcement / price move in the same
+#                entity-day cluster): `points` instead of the full weight and the stored score never above `cap`
+#                (below candidate_score 50, whatever the verdict). With company in the cluster: full weight.
+#   routine      technical by the exchange's own code: the notice adds no points, alone or not; alone, `cap`.
+# The ceiling comes after the verdict (0.4 × rule + 0.6 × verdict): the cards above had 72 from a judge with nothing
+# but the code to go on. Stored cards: `firstsignal rescore --board stocks` (markets.rejudge_stored).
+# The `routine` words below are not looked for in the title of a coded notice: it is our wording of the code, and
+# T12 「交易所要求补充信息」 lost 15 points to 「补充」.
+halts:
+  category: 停复牌
+  undisclosed: {points: 8, cap: 49}
+  routine: {points: 0, cap: 20}
+  codes:               # nasdaq_halts halt_code, whole words (nasdaqtrader.com/Trader.aspx?id=TradeHaltCodes)
+    # T12 exchange asked for more information · H4 listing non-compliance · H9 filings not current ·
+    # H10 SEC suspension · H11 regulatory concern · T6 extraordinary market activity · D deletion from Nasdaq/CQS
+    stated: [T12, H4, H9, H10, H11, T6, D]
+    # volatility pauses, corporate action, no quotation — the source's default skip list (ROUTINE_HALT_CODES)
+    routine: [LUDP, LUDS, M, M1, M2, T5, T7]
+    # every other code is undisclosed: T1 / T2 / T3 (news pending / released — the news itself is not in the
+    # notice), IPO1, O1, T8, MWC*, resumption codes, blank
+  # hkex_news / cninfo notices carry no code: a cause is stated when the title names one
+  cause_keywords: [筹划, 重大事项, 重组, 收购, 要约, 合并, 控制权, 实际控制人, 控股股东, 股份转让, 股权转让, 协议转让,
+                   发行股份, 异常波动, 核查, 风险警示, 退市, 终止上市, 破产, 重整, 清盘, 立案, 调查, 处罚,
+                   "inside information", results, takeover, offer, privati, merger, acquisition, disposal,
+                   transaction, winding, liquidat, receiver, restructuring, "listing committee",
+                   "cancellation of listing", delisting, "public float", "resumption guidance", audit,
+                   investigation, placing, subscription]
+# A price move alone says 「this moved, reason unknown」: a pointer, not an event. On 2026-12-21, 28 of the top 40
+# cards held nothing but a quote (price_moves / polygon_movers): 股价异动 +18, authority +14, heat up to +15,
+# freshness +15 = rule 62, and a verdict of 35–78 from a judge with a percentage to go on.
+# Only events holding a quote are touched (markets.MarketLens.move); a quote is an item of one of `sources` that
+# carries a change_pct. The rule score is as it was. What changes:
+#   attach   a quote with no company item on its own UTC day (a filing, an announcement, a news item, a halt
+#            notice) belongs to the event of the same ticker's latest filing / announcement / news item / halt
+#            notice with a stated cause published before it, when the gap is at most `hours`, Saturdays and
+#            Sundays (UTC) not counted: the session after the announcement, Friday evening → Monday included.
+#            There it is the confirmation (多源印证) the source exists for, not a card of its own. Never to a later
+#            item, never to another ticker (markets.cluster_market). 24 and not the 72 hours price_moves looks
+#            back for its tickers: with 72 nearly every quote finds an announcement by construction (212 of the
+#            300 below), and a card that takes in an unrelated move three sessions later gets +6 多源印证, the
+#            move's heat and a fresh clock. A quote that finds nothing stays a card under the ceiling below.
+#   ceiling  an event with a quote and nothing that says why (only quotes, bettors' odds, halt notices without a
+#            cause) never scores above its band's `cap`, whatever the verdict (markets.cap_move: after the
+#            verdict, like halts.*.cap; penalties["move_cap"]). The band is the best of the event's quotes':
+#     routine   recurs daily and tells nothing: an A-share named ST / *ST / 退 or under `max_price` CNY, a US
+#               stock under `max_price` USD, any quote on turnover under `max_turnover` (an A-share's 09:15
+#               call-auction price with nothing traded yet, HK$ 24,670 of 猫屎咖啡控股). Never sent to the judge.
+#     extreme   |change| ≥ `min_pct` on turnover ≥ `min_turnover` (WIMI +474% on US$ 358M): under the push
+#               line. Nothing that holds only a quote reaches 60.
+#     ordinary  every other quote: under candidate_score.
+#            With a halt notice without a cause in the event, the ceiling is the higher of the band's and the
+#            notice's own (halts.*.cap): a lone T1 notice (49) that gets a penny-stock quote does not drop to 20.
+# Thresholds from the 300 quote-only cards first seen 2026-12-17..21 (US 195, CN 72, HK 33), amounts in the
+# currency's own unit (metrics amount / currency, sources/market_quotes.py):
+#   US turnover: 23 cards under $100k, 46 under $250k, 53 under $500k, 70 under $1M, 108 under $5M (median
+#       $2.9M; the judge wrote 「成交额仅 40 万美元」 at $400k); price under $1: 56 (HODO $0.005, GPUS $0.14).
+#   HK turnover: 25 under HK$1M, 26 under HK$2M, then one at HK$7.5M and six from HK$51M to HK$547M.
+#       HK$4M is the US floor at the peg. No price floor: 21 of the 33 trade under HK$1, as small caps there do.
+#   CN: 15 named ST / 退, 11 under ¥1 (21 either). Turnover: 6 at zero (the call auction), then *ST启环 at
+#       ¥0.5M. A limit-down that stays locked trades little and is not routine (金科股份 ¥4.6M, 天普股份 ¥17M), so
+#       the CNY floor only takes the quotes with nothing traded.
+#   |change| ≥ 30%: 35 cards, ≥ 50%: 12, ≥ 100%: 1 (by each card's latest quote; WIMI's +474% of 12-17 was on
+#       $358M). Turnover of the 12: $126M, $115M, $112M, $106M, $77M (LVWR, at $0.27: routine), then $31M (CABO),
+#       HK$51M (06929), $9.7M and below. US$ 50M sits in the gap and is ten times polygon_movers' own floor for a
+#       mover worth listing; HKD / CNY at the same value.
+moves:
+  sources: [price_moves, polygon_movers]
+  category: 股价异动    # what a verdict on a quote-only event is about (markets._move_fresh)
+  attach: {hours: 24, skip_weekend: true}
+  routine:
+    cap: 20
+    name: "ST|退"       # A-share names
+    max_price: {CNY: 1.0, USD: 1.0}
+    max_turnover: {CNY: 1000000, HKD: 4000000, USD: 500000}
+  ordinary: {cap: 49}
+  extreme:
+    cap: 59
+    min_pct: 50
+    min_turnover: {CNY: 350000000, HKD: 400000000, USD: 50000000}

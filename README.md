@@ -103,10 +103,13 @@ fetch sources → store raw items → cluster into events → rule score → mod
 
 - **Clustering**: items with the same link, similar titles (Jaccard ≥ 0.6), or about the same model or
   product topic become one event.
+- **Story merge**: cards that tell the same story in different words are paired by shared names and numbers and
+  merged once the model agrees (`stories.py`).
 - **Rule score**: a lens (`lenses/*.yaml`) gives points for freshness, revenue evidence, velocity, barrier,
   demand, risk and spread. Every point comes with a reason.
-- **Model judgement**: events above the rule floor are read by an LLM; final score = 0.4 × rule score +
-  0.6 × model score. Verdicts are cached and an event is judged again only when it has clearly grown.
+- **Model judgement**: events above the rule floor are read by an LLM; on the tech and 国内热点 boards it only
+  fills in facts (who pays, what stage, is it already done in Chinese) and a rubric turns them into the score, with
+  the rule score as a ±6 nudge; other boards use 0.4 × rule score + 0.6 × model score. Verdicts are cached and an event is judged again only when it has clearly grown.
   Without an LLM configured there is only the rule score.
 - **Diffusion check**: how much the Chinese web already mentions it; a lot means points off.
 - **Storage**: one Python process and one SQLite file, no other services. The frontend is plain ES modules
@@ -139,6 +142,7 @@ All of them are listed with comments in [`.env.example`](.env.example). Everythi
 | --- | --- | --- | --- |
 | X / Twitter (`x`, X follows) | `X_BEARER_TOKEN` | source skipped | developer.x.com (pay per read) |
 | Reddit (`reddit`) | `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`, `REDDIT_USER_AGENT` | skipped | reddit.com/prefs/apps |
+| Reddit through Apify (`reddit_apify`) | `APIFY_TOKEN` | skipped | console.apify.com (billed per post; daily spend cap in the config) |
 | Meta Ad Library (`metaads`) | `META_ADS_TOKEN` | skipped | facebook.com/ads/library/api |
 | Brave Search (`brave_search`, custom boards) | `BRAVE_API_KEY` | skipped | api-dashboard.search.brave.com |
 | US movers (`polygon_movers`) | `POLYGON_API_KEY` | skipped | polygon.io |

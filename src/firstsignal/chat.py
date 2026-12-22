@@ -18,6 +18,7 @@ import hashlib
 import json
 import logging
 import os
+import sqlite3
 import threading
 import time
 import uuid
@@ -53,9 +54,10 @@ SYSTEM_PROMPT = (
     "1. 用中文，像合伙人一样直接，先给结论再给理由；观点鲜明，可以反驳用户。\n"
     "2. 只基于提供的情报和公认常识；情报里没有的事实要明确说「情报里没有，需要核实」，不要编造数字、链接或来源。\n"
     "3. 区分「已核实」与「作者自述」；收入数字保留原币种。\n"
-    "4. 股票板块只做事件解读，不给买入/卖出/持有/目标价/仓位建议；加密板块仅供自用研究，不给交易建议。\n"
+    "4. 股票板块只做事件解读，不给买入/卖出/持有/目标价/仓位建议；加密板块只做事件解读，不给交易建议，不提供交易或出入金渠道。\n"
     "5. 灰色需求（中转、代充、代付等）只分析需求与风险，给合规的替代路径，不提供规避风控、批量注册、洗钱跑分等操作方法。\n"
-    "6. 回答控制在必要长度，善用短列表；需要行动时给出可在 7 天内验证的具体步骤。"
+    "6. 回答控制在必要长度，善用短列表；需要行动时给出可在 7 天内验证的具体步骤。\n"
+    "7. 指代用户所在市场时一律说「国内」，不写「中国大陆」（情报原文里出现也照此改写）。"
 )
 
 def openrouter_provider() -> dict[str, Any]:
@@ -113,10 +115,10 @@ def _clip(s: Any, n: int) -> str:
 BOARD_SORTS = {"hot": "按热度（分数随时间衰减，越久没有新动静越靠后）排序", "score": "按分数排序", "new": "按首次出现时间排序"}
 
 
-def format_event(ev: dict[str, Any], detail: bool = True) -> str:
+def format_event(ev: dict[str, Any], detail: bool = True, board: str | None = None) -> str:
     x = ev.get("llm") or {}
     head = x.get("headline_zh") or ev.get("title_zh") or ev.get("title")
-    board = board_label(ev.get("board") or "tech")
+    board = board or board_label(ev.get("board") or "tech")
     lines = [f"■ {head}", f"  分数 {ev.get('score', 0):.0f} · {ev.get('barrier_type')} · {board} · 首发 {ev.get('first_source')} "
              f"{_clip(ev.get('first_seen'), 16)}"]
     if ev.get("title") and ev.get("title") != head:
@@ -141,10 +143,19 @@ def format_event(ev: dict[str, Any], detail: bool = True) -> str:
     return "\n".join(lines)
 
 
-def board_label(board: str) -> str:
+def board_label(board: str, conn: Any = None) -> str:
+    """Built-in boards by their label. A custom board ("u:<id>") by its own name when `conn` is given: a
+    常驻板块 is on every user's screen under that name, and to most of them it is not "自建"."""
     from .markets import BOARDS
     if board in BOARDS:
         return BOARDS[board]
+    if conn is not None and board.startswith("u:") and board[2:].isdigit():
+        try:
+            row = conn.execute("SELECT name FROM user_boards WHERE id=?", (int(board[2:]),)).fetchone()
+        except sqlite3.Error:  # no accounts schema on this database
+            row = None
+        if row and row[0]:
+            return str(row[0])
     return "自建板块"
 
 
@@ -158,7 +169,8 @@ def build_context(es, ctx: dict[str, Any] | None, allowed_boards: set[str] | Non
         if not ev or (allowed_boards is not None and (ev.get("board") or "tech") not in allowed_boards):
             return "", ""
         head = (ev.get("llm") or {}).get("headline_zh") or ev.get("title_zh") or ev.get("title")
-        return _clip(head, 40), "用户正在查看这条情报：\n" + _clip(format_event(ev), MAX_CONTEXT)
+        name = board_label(ev.get("board") or "tech", getattr(es, "conn", None))
+        return _clip(head, 40), "用户正在查看这条情报：\n" + _clip(format_event(ev, board=name), MAX_CONTEXT)
     if kind == "board":
         board = str(ctx.get("board") or "tech")
         if allowed_boards is not None and board not in allowed_boards:
@@ -170,8 +182,8 @@ def build_context(es, ctx: dict[str, Any] | None, allowed_boards: set[str] | Non
         except (TypeError, ValueError):
             min_score = 0.0
         evs = es.list_events(board=board, min_score=min_score, limit=30, sort=sort)
-        name = board_label(board)
-        body = "\n".join(format_event(e, detail=False) for e in evs)
+        name = board_label(board, getattr(es, "conn", None))
+        body = "\n".join(format_event(e, detail=False, board=name) for e in evs)
         how = BOARD_SORTS[sort] + (f"、分数 ≥{min_score:g}" if min_score > 0 else "")
         return f"{name}情报流（前 {len(evs)} 条）", _clip(f"用户正在查看「{name}」板块情报流，{how}的前 {len(evs)} 条（和用户屏幕上的顺序一致）：\n{body}", MAX_CONTEXT)
     return "", ""

@@ -75,6 +75,8 @@ main.container { flex: 1; padding-top: 28px; padding-bottom: 40px; }
   padding-top: 18px; padding-bottom: 28px; color: var(--muted); font-size: 12px;
   border-top: 1px solid var(--border);
 }
+/* only the stats line is left in the footer: no stats → no empty strip / lone divider */
+.footer:has(#footer-meta:empty) { display: none; }
 
 /* topbar */
 .topbar {

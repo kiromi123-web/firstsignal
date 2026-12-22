@@ -9,7 +9,7 @@ const st = {
   open: false, models: [], enabled: false, reason: "", model: null, convId: null, msgs: [], busy: false,
   ctx: null, ctxLabel: "", share: true, verified: false,
   showThinking: localStorage.getItem(LS_THINK) !== "0",
-  needsToken: true, quota: null,
+  needsToken: true, quota: null, logged: false,
 };
 const THINK_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6M10 21h4M12 3a6 6 0 00-3.6 10.8c.6.5 1 1.2 1 2V16h5.2v-.2c0-.8.4-1.5 1-2A6 6 0 0012 3z"/></svg>`;
 let root;
@@ -195,7 +195,7 @@ function renderBody() {
   if (!st.msgs.length) {
     body.innerHTML = `<div class="ai-hello"><div class="orb"></div><h3>嗨，<br><span>我们进入正题吧</span></h3>
       <div class="ai-sugs">${suggestions().map((s, i) => `<button class="ai-sug" style="--d:${120 + i * 90}ms" data-q="${esc(s)}">${icon("sparkles")}${esc(s)}</button>`).join("")}</div>
-      ${st.quota ? `<div class="ai-note">今日对话 ${esc(st.quota.used)} / ${esc(st.quota.daily)} 次</div>` : ""}
+      ${st.quota ? `<div class="ai-note">今日已问 ${esc(st.quota.used)} / ${esc(st.quota.daily)} 次（北京时间 0 点重置）</div>` : ""}
       <div class="ai-note">回答由 AI 基于雷达情报生成，可能出错；收入数字多为作者自述，股票与加密内容不构成投资建议。</div></div>`;
     body.querySelectorAll(".ai-sug").forEach((b) => (b.onclick = () => send(b.dataset.q)));
     return;

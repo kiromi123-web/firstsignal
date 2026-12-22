@@ -25,9 +25,32 @@ sources:
       watch_limit: 150           # max repos re-checked per run
       surge_min_per_day: 50      # 24h star gain/day to count as a surge (and >= 2x lifetime avg)
       readme_limit: 60           # new READMEs checked for Chinese per run
+      # Hot repos: a repo OLDER than watch_days that takes off (stablyai/orca: created in March, +20k stars
+      # in a week of December). GITHUB_TOKEN only, like the surge watch; without it nothing below runs.
+      pool: true                 # star pool: first page (by stars) of repos pushed to lately, overall + per topic,
+                                 #   snapshotted every run (1 + len(topics) search calls); a rate from the 2nd day on
+      pool_min_stars: 20000      # overall query: stars:>N pushed:>(today - pool_pushed_days)
+      pool_topic_min_stars: 1000 # per-topic query: topic:T stars:>N pushed:>…
+      pool_per_page: 100         # repos per query (the API's maximum; one request each)
+      pool_pushed_days: 7
+      pool_min_span_hours: 12    # snapshots must span this long before a rate is trusted (1h of data x 24 is noise)
+      hot_min_per_day: 200       # stars/day to count as hot (where the lens's velocity score is full) …
+      hot_accel: 2.0             # … and >= this many times the repo's lifetime average (same factor as the surge watch)
+      hot_reemit_days: 7         # one dated item per repo per N days; in between the same item is refreshed in place
 
   - name: policy_watch         # diffs official policy/pricing pages; first run = baseline
     params: {}                 # default pages: OpenAI / Anthropic / Gemini region + usage policies
+
+  - name: github_trending      # github.com/trending as a public page (daily + weekly, all languages); no key needed.
+    params:                    #   Emits "github" items for old repos that take off: works on the first run.
+      periods: [daily, weekly]   # 2 page fetches per round
+      every_hours: 3             # at most one round every N hours (last attempt kept in the database)
+      watch_days: 14             # repos younger than this belong to the github source's surge watch
+      hot_min_per_day: 200       # "N stars today", or "N stars this week" / 7 (the weekly list of 2026-12-21: 215 … 2,794)
+      hot_accel: 2.0             # and >= 2x lifetime average. Needs the creation date: with GITHUB_TOKEN one search
+                                 #   request per 20 fast repos fetches it (plus topics, homepage); without a token no
+                                 #   API call is made and a repo of unknown age is judged on its rate alone
+      hot_reemit_days: 7
 
   - name: huggingface          # no key needed; HF_TOKEN optional (higher limits)
     params:
@@ -80,6 +103,14 @@ sources:
 
   - name: reddit_arctic      # Reddit 新帖，经 Arctic Shift 研究存档（延迟约几分钟，免 key；仅自用，商用前移除）
     params: {}                 # 默认 14 个版块：SaaS SideProject indiehackers microsaas Entrepreneur …
+  - name: reddit_apify       # Reddit 新帖，经 Apify 第三方爬虫（需 APIFY_TOKEN，约 $1.49/千条；仅自用，商用前移除）
+    params:                    #   与 reddit_arctic 用同一套帖子 id，两边都抓到也只存一条
+      daily_usd: 1.20          # 每天（UTC）花费硬上限，到了就停到第二天
+      groups:                  # max_posts = 每个版块每次最多几条（取最新的）
+        - {name: daily, subreddits: [startups, Entrepreneur, indiehackers, nocode], every_hours: 24, max_posts: 30}
+        - {name: hourly, subreddits: [SideProject, SaaS, microsaas, EntrepreneurRideAlong], every_hours: 1, max_posts: 100}
+  - name: trustmrr           # TrustMRR 官方公开接口：收入经支付平台核实的小产品（免 key；条款禁止克隆其上的业务、批量转载）
+    params: {every_hours: 3, min_usd_30d: 100, max_usd_30d: 100000}
   - name: brave_search       # Brave Search API：低频补 Reddit / Indie Hackers（索引延迟数天；免费额度 ≈1000 次/月）
     params: {}                 # 默认 2 组 Indie Hackers 查询，12h 一次 ≈ 120 次/月
   # ── 国内信源：只收各平台公开热榜/快讯，不抓用户内容（微博 403、小红书不接；知乎只用免登录的热榜/专栏） ──
@@ -124,8 +155,8 @@ sources:
   # ── 股票板块（美股 / 港股 / A 股）：只做事件情报，不做投资建议 ──
   - name: sec_edgar          # SEC EDGAR 最新 8-K（美股一手披露）
     params: {forms: ["8-K"], count: 100}
-  - name: nasdaq_halts       # Nasdaq 停牌（默认跳过 5 分钟波动熔断）
-    params: {}
+  - name: nasdaq_halts       # Nasdaq 停牌（默认跳过波动熔断和公司行动类例行停牌：LUDP LUDS M M1 M2 T5 T7）
+    params: {}               # 自定义：{skip_codes: [LUDP, LUDS, M, M1, M2, T5, T7]}（整词匹配，写了就替换默认名单）
   - name: hkex_news          # 港交所披露易（过滤回购日报等例行公告）
     params: {}
   - name: cninfo             # 巨潮资讯 沪深 A 股重大事项公告
@@ -138,7 +169,7 @@ sources:
       watchlist: [US:NVDA, US:TSLA, US:AAPL, US:MSFT, US:META, US:GOOGL, US:AMZN, HK:00700, HK:09988, HK:03690, HK:01810, HK:09992]
   - name: polygon_movers     # 美股全市场日线异动（需 POLYGON_API_KEY，免费注册）
     params: {min_pct: 20, top: 25}
-  # ── 加密货币板块：仅自用（中国大陆禁止虚拟货币相关业务活动） ──
+  # ── 加密货币板块：仅自用（国内禁止虚拟货币相关业务活动） ──
   - name: exchange_listings  # Coinbase / OKX / Upbit 新上币（交易对列表对比，首次运行建基线）
     params: {}
   - name: binance_ann        # 币安公告：上币 / 下架

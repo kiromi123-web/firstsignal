@@ -27,10 +27,11 @@ def test_same_model_posts_merge_into_one_topic_with_region_barrier():
     assert len(topic) == 1 and len(topic[0].items) == 3 and topic[0].canonical_key == "topic:gpt-6.3-astra"
     assert topic[0].title.startswith("话题：GPT 6.3 Astra")
     bd = Lens.load().score(topic[0], now=NOW)
-    assert bd.barrier_type == "访问门槛" and any("不对中国大陆" in r for r in bd.reasons)
+    assert bd.barrier_type == "访问门槛" and any("不对国内" in r for r in bd.reasons)
     assert any(r.startswith("热度：") for r in bd.reasons)
 
 
 def test_account_farming_words_are_risk_flagged():
     bd = Lens.load().score(cluster([it(9, "GPT 6.3 中转 Plus 日抛号 子母号 便宜出", "x")])[0], now=NOW)
-    assert bd.components["risk"] < 10 and any("日抛号" in r for r in bd.reasons)
+    assert "日抛号" in bd.hits["risk_flagged"] and any("日抛号" in r for r in bd.reasons)
+    assert bd.components["risk"] == 10                                   # a tag, not points (2026-12-20)

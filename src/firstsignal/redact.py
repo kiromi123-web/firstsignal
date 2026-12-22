@@ -22,6 +22,7 @@ _PATTERNS: list[tuple[re.Pattern[str], str]] = [
     # well-known key shapes
     (re.compile(r"\b(sk|pk|rk)-[A-Za-z0-9_-]{12,}"), r"\1-***"),
     (re.compile(r"\b(ghp|gho|ghs|github_pat|hf|xox[abpr]|cfut)_[A-Za-z0-9_]{12,}"), r"\1_***"),
+    (re.compile(r"\bapify_api_[A-Za-z0-9]{12,}"), "apify_api_***"),
     (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "AKIA***"),
 ]
 MIN_SECRET_LEN = 8  # shorter values are not scrubbed: replacing them would mangle ordinary text

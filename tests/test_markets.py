@@ -145,7 +145,7 @@ def test_price_moves_uses_radar_universe(tmp_path):
     assert items[0].metrics["entity"] == "CN:601969" and "涨停" in items[0].title
     # same entity as the announcement → one event with the confirmation bonus
     lens = markets.MarketLens.load("stocks")
-    evs = markets.cluster_market([_it(1, "cninfo", "海南矿业 重组", "CN:601969", "并购重组"),
+    evs = markets.cluster_market([_it(1, "cninfo", "海南矿业 重组", "CN:601969", "并购重组", hours=0),  # same UTC day
                                   items[0].model_copy(update={"metrics": {**items[0].metrics, "board": "stocks"}})], lens)
     assert len(evs) == 1 and lens.score(evs[0], NOW).components.get("confirm", 0) > 0
 

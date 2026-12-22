@@ -61,7 +61,8 @@ export async function mountTicker(api, board = "tech", label = "") {
     const floor = TICKER_STEPS.find((t) => ranked.filter((e) => e.score >= t).length >= TICKER_MIN);
     const items = floor === undefined ? [] : ranked.filter((e) => e.score >= floor).slice(0, 18);
     if (!items.length) { host.hidden = true; host.innerHTML = ""; return; }
-    const html = items.map((e) => `<a href="#/event/${encodeURIComponent(e.id)}"><b>${Math.round(e.score)}</b>${
+    // in 按热度 order, so the number is the heat (decayed score), not the stored score
+    const html = items.map((e) => `<a href="#/event/${encodeURIComponent(e.id)}" title="原分 ${Math.round(e.score)}"><b>${Math.round(e.display_score ?? e.score)}</b>${
       esc(e.llm?.headline_zh || e.title_zh || e.title)}<i>${esc(label)}</i></a>`).join("");
     host.hidden = false;
     host.dataset.board = board;

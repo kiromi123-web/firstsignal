@@ -123,6 +123,7 @@ FS_AUTH_PASS=一个长密码
 | --- | --- | --- | --- |
 | X / Twitter（`x`、博主跟踪里的 X） | `X_BEARER_TOKEN` | 跳过 | developer.x.com（按读取量计费） |
 | Reddit（`reddit`） | `REDDIT_CLIENT_ID`、`REDDIT_CLIENT_SECRET`、`REDDIT_USER_AGENT` | 跳过 | reddit.com/prefs/apps |
+| Reddit（`reddit_apify`，走 Apify 抓取服务） | `APIFY_TOKEN` | 跳过 | console.apify.com（按条计费，配置里有每日花费上限） |
 | Meta 广告库（`metaads`） | `META_ADS_TOKEN` | 跳过 | facebook.com/ads/library/api |
 | Brave Search（`brave_search`、自建板块） | `BRAVE_API_KEY` | 跳过 | api-dashboard.search.brave.com |
 | 美股异动（`polygon_movers`） | `POLYGON_API_KEY` | 跳过 | polygon.io |

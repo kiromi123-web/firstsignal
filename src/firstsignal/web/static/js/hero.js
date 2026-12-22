@@ -30,7 +30,7 @@ const srcBadge = (name) => HAS_ICON.has(name) ? srcIcon(name)
 
 function copyFor(board) {
   const cust = BOARDS[board]?.custom;
-  if (cust) return { h: [`${cust.name}，`, "每天替你盯着这个行业。"], lede: cust.description || "按你设定的关键词，每天从新闻、论坛和开源社区里捞出值得看的变化。", a: "发生了什么", b: "为什么值得看" };
+  if (cust) return { h: [`${cust.name}，`, "每天替你盯着这个行业。"], lede: cust.description || `${cust.pinned ? "按设定的关键词" : "按你设定的关键词"}，每天从新闻、论坛和开源社区里捞出值得看的变化。`, a: "发生了什么", b: "为什么值得看" };
   return COPY[board] || COPY.tech;
 }
 
@@ -67,13 +67,15 @@ function leadCard(leads, board, c) {
       <div class="hc-label">${esc(c.b)}</div>
       <div class="hc-line accent" id="hc-bottom">${esc(bottom)}</div>
     </div>
-    <div class="hc-foot"><span class="tabular" id="hc-meta">${Math.round(ev.score)} 分 · ${relTime(ev.first_seen)}</span>
+    <div class="hc-foot"><span class="tabular" id="hc-meta">${leadMeta(ev)}</span>
       ${leads.length > 1 ? `<span class="hc-dots" id="hc-dots">${leads.map((_, i) => `<i class="${i ? "" : "on"}"></i>`).join("")}</span>` : ""}
       <span class="go">看详情<i>✓</i></span></div></a>`;
 }
 
 // Rotating lead card: candidates (stored score ≥ cand) in 按热度 order, whatever sort the feed below uses.
 const hotScore = (e) => e.display_score ?? e.score;
+// the card rotates in 按热度 order, so it shows the heat first and the stored score beside it
+const leadMeta = (ev) => `热度 ${Math.round(hotScore(ev))} · 原分 ${Math.round(ev.score)} · ${relTime(ev.first_seen)}`;
 const heroLeads = (events, cand) => events.filter((e) => e.score >= cand).sort((a, b) => hotScore(b) - hotScore(a)).slice(0, 5);
 
 export function heroHTML(board, stats, events, sources) {
@@ -145,7 +147,7 @@ export function mountHero(root, board, stats, events) {
       rot.querySelector(".hc-label").textContent = `${c.a} · ${SOURCE_ZH[ev.first_source] || ev.first_source}`;
       card.querySelector("#hc-top").textContent = top;
       card.querySelector("#hc-bottom").textContent = bottom;
-      card.querySelector("#hc-meta").textContent = `${Math.round(ev.score)} 分 · ${relTime(ev.first_seen)}`;
+      card.querySelector("#hc-meta").textContent = leadMeta(ev);
       card.querySelectorAll("#hc-dots i").forEach((d, k) => d.classList.toggle("on", k === i));
       rot.classList.remove("out");
     }, 350);

@@ -7,11 +7,13 @@ or a proxy of your own. The chat panel additionally needs FS_CHAT_TOKEN.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
 import secrets
 import threading
+import time
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -20,6 +22,14 @@ from typing import Any, Iterator, Optional
 from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+
+
+class HomeMarketJSONResponse(JSONResponse):
+    """The site calls the reader's market 国内. Stored text (model verdicts, briefs, source titles) and whatever
+    a model writes next may still say 中国大陆, so the wording is settled once, where data leaves the API."""
+
+    def render(self, content: Any) -> bytes:
+        return super().render(content).replace("中国大陆".encode(), "国内".encode())
 
 from .. import chat as chatmod
 from .. import custom_boards as cb
@@ -78,7 +88,8 @@ def create_app(config_path: str | Path | None = None, interval: float | None = N
 
     # No public /docs, /redoc, /openapi.json: don't hand out an API map.
     app = FastAPI(title="FirstSignal", version="0.2.0", lifespan=lifespan,
-                  docs_url=None, redoc_url=None, openapi_url=None)
+                  docs_url=None, redoc_url=None, openapi_url=None,
+                  default_response_class=HomeMarketJSONResponse)
     app.state.config, app.state.runner = cfg, runner
     suggest_gate = RateGate(int(os.environ.get("FS_SUGGEST_PER_HOUR", "20")), 3600)
     brief_gate = RateGate(int(os.environ.get("FS_BRIEFS_PER_HOUR", "20")), 3600)   # on-demand briefs = one model call each
@@ -151,31 +162,41 @@ def create_app(config_path: str | Path | None = None, interval: float | None = N
 
     def check_board(request: Request, store: Store, board: str) -> None:
         if board not in allowed(request, store):
-            raise HTTPException(403, "当前套餐不包含这个板块" if board in BOARDS else "板块不存在")
+            raise HTTPException(403, "没有权限查看这个板块" if board in BOARDS else "板块不存在")
 
     @app.get("/healthz", include_in_schema=False)
     def healthz():
         return {"ok": True}
 
     # ── auth ──
+    BOARD_FIELDS = ("id", "board", "name", "description", "keywords_en", "keywords_zh", "sources", "last_run_at",
+                    "last_status", "last_count", "last_new", "auto_keywords", "user_id", "owner", "pinned")
+
+    def board_view(x: dict[str, Any], admin: bool) -> dict[str, Any]:
+        """A custom board as the SPA gets it. `can_edit`: 常驻板块 are changed by admins only; everyone else
+        reads them and, as with the built-in boards' runs, is not shown the collection status line."""
+        d = {k: x.get(k) for k in BOARD_FIELDS} | {"running": cb.is_running(x["id"]), "can_edit": admin or not x["pinned"]}
+        if not d["can_edit"]:
+            d["last_status"] = None
+        return d
+
     def me_payload(store: Store, u: dict[str, Any] | None, users_mode: bool) -> dict[str, Any]:
         acc = Accounts(store)
         boards_allowed = acc.allowed_boards(u if users_mode else None)
-        custom = cb.Boards(acc).list(u if users_mode else None,
-                                     all_users=bool(u and u.get("role") == "admin") or not users_mode)
+        admin = (not users_mode) or bool(u and u.get("role") == "admin")
+        bs = cb.Boards(acc)
+        custom = [x for x in bs.list(u if users_mode else None, all_users=admin) if not x["pinned"]]
         ent = acc.entitlements(u if users_mode else None)
         models = chatmod.models()
         if ent.get("models") != "*":
             models = [m for m in models if m["id"] in ent["models"]]
         return {
             "users_mode": users_mode, "user": public_user(u, acc) if users_mode else None,
-            "is_admin": (not users_mode) or bool(u and u.get("role") == "admin"),
+            "is_admin": admin,
             "boards": [{"id": b, "label": BOARDS[b]} for b in BOARDS if b in boards_allowed],
-            "locked_boards": [{"id": b, "label": BOARDS[b]} for b in BOARDS if b not in boards_allowed],
-            "custom_boards": [{k: x.get(k) for k in ("id", "board", "name", "description", "keywords_en", "keywords_zh",
-                                                       "sources", "last_run_at", "last_status", "last_count", "last_new",
-                                                       "auto_keywords", "user_id", "owner")}
-                              | {"running": cb.is_running(x["id"])} for x in custom],
+            "custom_boards": [board_view(x, admin) for x in custom],
+            # 常驻板块: listed for every user after the built-in boards; not part of anyone's custom_limit
+            "pinned_boards": [board_view(x, admin) for x in bs.pinned()],
             "custom_limit": ent["custom_boards"], "chat_models": [{k: m.get(k) for k in ("id", "label", "note")} for m in models],
             "searchers": cb.SEARCHERS, "custom_interval_hours": float(os.environ.get("FS_CUSTOM_INTERVAL_HOURS", cb.INTERVAL_HOURS)),
         }
@@ -184,6 +205,16 @@ def create_app(config_path: str | Path | None = None, interval: float | None = N
     def auth_me(request: Request):
         with session() as (store, _):
             return me_payload(store, None, False)  # always the single local user
+
+    async def body_of(request: Request) -> dict[str, Any]:
+        try:
+            b = await request.json()
+        except ValueError:
+            b = None
+        if not isinstance(b, dict):
+            raise HTTPException(400, "请求内容必须是 JSON 对象")
+        return b
+
 
     # ── 信源配置 (admin): switches, params and credentials layered on firstsignal.yaml ──
     async def json_object(request: Request) -> dict[str, Any]:
@@ -235,12 +266,46 @@ def create_app(config_path: str | Path | None = None, interval: float | None = N
                 log.info("source %s: admin removed credential %s", name, cred)
             return {"removed": removed, "source": source_state(store, name)[0]}
 
+    # ── 常驻板块 (admin): custom boards every user sees next to the built-in ones ──
+    @app.post("/api/admin/boards")
+    async def admin_create_pinned_board(request: Request):
+        require_admin(request)
+        b = await body_of(request)
+        with session() as (store, _):
+            bd, created = cb.Boards(Accounts(store)).create_pinned(b.get("name", ""), b.get("description", ""),
+                                                                   b.get("keywords_en"), b.get("keywords_zh"), b.get("sources"))
+        if not created:
+            raise HTTPException(409, f"已有同名的常驻板块 #{bd['id']}「{bd['name']}」")
+        log.info("pinned board #%s created", bd["id"])
+        cb.run_async(bd["id"], cfg.db)
+        return bd
+
+    @app.post("/api/admin/boards/{bid}/pin")
+    def admin_pin_board(bid: int, request: Request):
+        require_admin(request)
+        with session() as (store, _):
+            bd = cb.Boards(Accounts(store)).pin(bid)
+        log.info("board #%s pinned", bid)
+        return bd
+
+    @app.post("/api/admin/boards/{bid}/unpin")
+    def admin_unpin_board(bid: int, request: Request):
+        """The board becomes an ordinary custom board of the admin who unpins it (ownerless in open mode)."""
+        require_admin(request)
+        with session() as (store, _):
+            bd = cb.Boards(Accounts(store)).unpin(bid, user_of(request))
+        log.info("board #%s unpinned", bid)
+        return bd
+
     # ── custom boards ──
     @app.get("/api/boards")
     def boards_list(request: Request):
         with session() as (store, _):
             u = user_of(request)
-            return {"boards": cb.Boards(Accounts(store)).list(u, all_users=is_admin(request) and u is None)}
+            bs = cb.Boards(Accounts(store))
+            admin = is_admin(request)
+            return {"boards": [x for x in bs.list(u, all_users=admin and u is None) if not x["pinned"]],
+                    "pinned": [x if admin else {**x, "last_status": None} for x in bs.pinned()]}
 
     @app.post("/api/boards/suggest")
     async def boards_suggest(request: Request):
@@ -336,6 +401,7 @@ def create_app(config_path: str | Path | None = None, interval: float | None = N
             check_board(request, store, board)
             out = queries.stats(cfg, es, store, board=board)
         if not is_admin(request):
+            out["boards"] = {board: out["boards"].get(board, 0)}  # not how much other boards (private, closed) hold
             out["sources"] = [{k: s.get(k) for k in ("name", "board", "enabled")} for s in out.get("sources", [])]
             lr = out.get("last_run") or {}
             out["last_run"] = {k: lr.get(k) for k in ("id", "status", "started_at", "finished_at")} if lr else None
@@ -550,7 +616,8 @@ def create_app(config_path: str | Path | None = None, interval: float | None = N
                 if ent.get("models") != "*":
                     info["models"] = [m for m in info["models"] if m["id"] in ent["models"]]
                 info.update(enabled=bool(info["models"]), needs_token=False, reason=None if info["models"] else "未配置模型",
-                            quota={"daily": ent["chat_daily"], "used": acc.chat_used(u["id"])})
+                            quota={"daily": ent["chat_daily"], "used": acc.chat_used(u["id"])} if u.get("role") != "admin" else None,
+                            logged=True)  # transcripts are stored (admin console): the panel says so
         return info
 
     @app.post("/api/chat/verify")
@@ -574,7 +641,10 @@ def create_app(config_path: str | Path | None = None, interval: float | None = N
                 acc = Accounts(store)
                 ent = acc.entitlements(u)
                 if ent.get("models") != "*" and model not in ent["models"]:
-                    model = ent["models"][0]
+                    # first allowed model that is actually configured — never fall back to a model outside the list
+                    model = next((m["id"] for m in chatmod.models() if m["id"] in ent["models"]), None)
+                    if model is None:
+                        raise HTTPException(503, "暂时没有可用的对话模型")
                 acc.chat_consume(u)  # raises 429 over quota
             cx = body.get("context") if isinstance(body.get("context"), dict) else {}
             if cx.get("kind") == "follow":
@@ -586,28 +656,37 @@ def create_app(config_path: str | Path | None = None, interval: float | None = N
             else:
                 label, ctx_text = chatmod.build_context(es, body.get("context"), ok_boards)
 
+        # How the answer ended: "aborted" until the stream reaches its end.
+        outcome: dict[str, Any] = {"model": model, "status": "aborted", "error": "客户端断开连接", "text": []}
+
         async def stream():
             def sse(ev: str, data) -> str:
                 return f"event: {ev}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
             yield sse("status", {"state": "thinking", "context": label})
             try:
-                parts: dict[str, list[str]] = {"reasoning": [], "text": []}
+                parts: dict[str, list[str]] = {"reasoning": [], "text": outcome["text"]}
                 async for kind, payload in chat.astream(body.get("conversation_id"), model, message, label, ctx_text):
                     if kind in ("reasoning", "text"):
                         parts[kind].append(payload)
                         yield sse(kind, {"d": payload})
                     else:
+                        if kind == "start":
+                            outcome["model"] = payload.get("model") or outcome["model"]
                         yield sse(kind, payload)
                         if kind == "final":  # legacy whole-message event for tabs still running the pre-stream UI
                             yield sse("message", {**payload, "text": "".join(parts["text"]),
                                                   "reasoning": "".join(parts["reasoning"])})
+                outcome.update(status="ok", error=None)
             except chatmod.ChatError as e:
+                outcome.update(status="error", error=str(e))
                 yield sse("error", {"error": str(e)})
             except Exception as e:  # never leak a stack trace to the browser
+                outcome.update(status="error", error=f"{type(e).__name__}: {e}")
                 yield sse("error", {"error": f"内部错误：{type(e).__name__}"})
             yield "event: done\ndata: {}\n\n"
 
-        return StreamingResponse(stream(), media_type="text/event-stream",
+        body_stream = stream()
+        return StreamingResponse(body_stream, media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
     @app.post("/api/chat/reset")

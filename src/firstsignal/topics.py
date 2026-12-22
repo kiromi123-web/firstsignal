@@ -101,9 +101,36 @@ def topic_of(title: str, emergent: Mapping[str, "EmergentTopic"] | None = None) 
     return next(iter(t)) if len(t) == 1 else None
 
 
+def item_topics(it, emergent: Mapping[str, "EmergentTopic"] | None = None) -> set[str]:
+    """topics_in() for a post rather than a bare title. The difference is in project topics (a hot repo's
+    name, repo_topics.py), which need more than the name: a post about another thing called Orca does not
+    name the topic, and the model families a project lists in its own description are its context, not a
+    second topic ("用 Claude Code 的朋友，如果装了 Orca…" is an Orca post). Without project topics this is
+    exactly topics_in(title, emergent)."""
+    title = it.title or ""
+    projects = [k for k, t in (emergent or {}).items() if t.repo]
+    if not projects:
+        return topics_in(title, emergent)
+    from . import repo_topics
+    from .emergent import clean_title
+    clean = clean_title(title)
+    other = {k for k in projects if emergent[k].pattern.search(clean) and not repo_topics.about(it, emergent[k])}
+    known = {k: t for k, t in emergent.items() if k not in other} if other else emergent
+    return repo_topics.own_ecosystem(topics_in(title, known), known)
+
+
+def topic_of_item(it, emergent: Mapping[str, "EmergentTopic"] | None = None) -> str | None:
+    """Topic key if the post names exactly one topic (see item_topics)."""
+    t = item_topics(it, emergent)
+    return next(iter(t)) if len(t) == 1 else None
+
+
 def is_region_locked(topic_key: str, meta: Mapping | None = None) -> bool:
     if meta and "region_locked" in meta:
         return bool(meta["region_locked"])
+    from . import themes
+    if themes.is_theme(topic_key):
+        return bool(themes.meta(topic_key)["region_locked"])
     fam = topic_key.split("-", 1)[0]
     return any(f == fam and locked for f, _, locked in _FAMILIES)
 
@@ -114,15 +141,19 @@ def topic_context(items, emergent: Mapping[str, "EmergentTopic"] | None = None) 
     `items` may span boards (douyin/zhihu chatter lives on the cn board) and include project items
     (GitHub repos, Show HN, Product Hunt) that keep their own events but still prove the topic."""
     from .emergent import ALT_RE, ZH_SOURCES, _CJK
+    from .normalize import canonical_key
+    own_repo = {k: f"gh:{t.repo.lower()}" for k, t in (emergent or {}).items() if t.repo}
     ctx: dict[str, dict] = {}
     for it in items:
         title = it.title or ""
-        for k in topics_in(title, emergent):
+        for k in item_topics(it, emergent):
             c = ctx.setdefault(k, {"sources": set(), "zh_sources": set(), "alts": {}, "mentions": 0})
             c["mentions"] += 1
             c["sources"].add(it.source)
             if it.source in ZH_SOURCES or _CJK.search(title):
                 c["zh_sources"].add(it.source)
+            if k in own_repo and canonical_key(it.url) == own_repo[k]:
+                continue  # a project's own repo ("open-source alternative to …") is no clone of the project
             if ALT_RE.search(title) and _is_project(it):
                 name = _project_name(it)
                 c["alts"].setdefault(name.lower(), name)
@@ -132,7 +163,7 @@ def topic_context(items, emergent: Mapping[str, "EmergentTopic"] | None = None) 
 
 def _is_project(it) -> bool:
     t = (it.title or "").lower()
-    return (it.source in ("github", "producthunt", "huggingface") or t.startswith(("show hn", "launch hn"))
+    return (it.source in ("github", "producthunt", "huggingface", "trustmrr") or t.startswith(("show hn", "launch hn"))
             or bool(re.search(r"\bi (?:built|made|open[- ]?sourced|recreated)\b|开源了", t)))
 
 
@@ -154,8 +185,10 @@ def fold_key(topic_key: str, meta: Mapping | None = None) -> str | None:
     """Vendor whose region-locked topics fold together in the feed ("GPT-6.3 Astra" + "Codex" → OpenAI).
 
     Different products of one vendor keep their own events and scores; the feed shows them as one card
-    with "同类 N 条" so three OpenAI cards in a row read as one wave. None = not folded."""
-    if not is_region_locked(topic_key, meta):
+    with "同类 N 条" so three OpenAI cards in a row read as one wave. None = not folded.
+    Themes (a ban wave, 代充 posts) are not a product of the vendor and never fold under its launches."""
+    from . import themes
+    if themes.is_theme(topic_key) or not is_region_locked(topic_key, meta):
         return None
     if meta and meta.get("vendor"):
         return str(meta["vendor"])
@@ -165,6 +198,9 @@ def fold_key(topic_key: str, meta: Mapping | None = None) -> str | None:
 def display(topic_key: str, meta: Mapping | None = None) -> str:
     if meta and meta.get("name"):
         return meta["name"]
+    from . import themes
+    if themes.is_theme(topic_key):
+        return themes.meta(topic_key)["name"]
     fam, _, rest = topic_key.partition("-")
     name = {"gpt": "GPT", "claude": "Claude", "gemini": "Gemini", "grok": "Grok", "sora": "Sora",
             "veo": "Veo", "codex": "Codex", "deepseek": "DeepSeek", "kling": "Kling"}.get(fam, fam)

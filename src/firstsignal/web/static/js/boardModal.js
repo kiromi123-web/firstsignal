@@ -13,7 +13,7 @@ export function openBoardModal(existing = null) {
   const wrap = document.createElement("div");
   wrap.className = "modal-wrap";
   wrap.innerHTML = `<form class="modal" role="dialog" aria-label="${existing ? "编辑板块" : "新建板块"}">
-    <div class="modal-head"><h3>${existing ? "编辑板块" : "新建自建板块"}</h3><button type="button" class="ai-icon" data-close>✕</button></div>
+    <div class="modal-head"><h3>${existing ? (existing.pinned ? "编辑常驻板块" : "编辑板块") : "新建自建板块"}</h3><button type="button" class="ai-icon" data-close>✕</button></div>
     <p class="muted">告诉雷达你想追踪什么行业或主题。系统每 ${esc(me?.custom_interval_hours || 6)} 小时自动去 Google News、Brave、HN、GitHub、V2EX 等信源搜索，并在雷达已抓取的全部内容里匹配，AI 再逐条判断价值。关键词少于 3 个时 AI 会补充同义词，可以在板块页删掉。</p>
     <label>板块名称<input class="input" name="name" maxlength="30" required value="${esc(b.name)}" placeholder="例如：宠物经济、跨境支付、AI 硬件"></label>
     <label>说明（越具体越准）<textarea class="input" name="description" rows="2" maxlength="500" placeholder="例如：关注宠物用品出海、宠物 AI 硬件的新品、融资和监管">${esc(b.description || "")}</textarea></label>
@@ -44,7 +44,7 @@ export function openBoardModal(existing = null) {
     e.target.disabled = false; e.target.textContent = "✦ AI 生成关键词";
   };
   if (existing) $("#bm-del", wrap).onclick = async () => {
-    if (!confirm(`删除「${existing.name}」及其全部情报？`)) return;
+    if (!confirm(`删除「${existing.name}」及其全部情报？${existing.pinned ? "这是常驻板块，删除后所有用户都看不到它。" : ""}`)) return;
     try { await api.boardDelete(existing.id); close(); await loadMe(); location.hash = "#/"; dispatchEvent(new Event("fs-boards-changed")); }
     catch (err) { toast("删除失败", err.message, "err"); }
   };

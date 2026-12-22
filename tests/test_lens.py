@@ -30,14 +30,14 @@ def test_barrier_example_beats_plain():
     assert any("访问门槛" in r for r in b.reasons)
 
 
-def test_severe_risk_dropped():
-    assert LENS.score(ev(item("Cracked API keys for sale, stolen accounts")), now=NOW) is None
-    assert LENS.score(ev(item("跑分平台日入过万")), now=NOW) is None
-
-
-def test_flagged_risk_reduces_risk_component():
+def test_risk_words_are_a_tag_not_a_drop_or_a_penalty():
+    # until 2026-12-20 a severe word dropped the event and a flagged one took 4 points off
+    for text in ("Cracked API keys for sale, stolen accounts", "跑分平台日入过万", "Bypass the waitlist with account sharing"):
+        bd = LENS.score(ev(item(text)), now=NOW)
+        assert bd is not None and bd.components["risk"] == 10
+        assert any(r.startswith("风险标签：") and r.endswith("（标签，不扣分）") for r in bd.reasons)
     bd = LENS.score(ev(item("Bypass the waitlist with account sharing")), now=NOW)
-    assert bd is not None and bd.components["risk"] == 2
+    assert bd.hits["risk_flagged"] == ["bypass", "account sharing"]   # still there for the how-to brief gate
 
 
 def test_late_signal_penalty_capped():

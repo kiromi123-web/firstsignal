@@ -57,6 +57,19 @@ def client(cfg):
     return TestClient(create_app(config=cfg))
 
 
+def test_api_says_guonei_for_the_home_market(cfg):
+    # Text stored before the wording change (and anything a model writes later) reaches the page as 国内.
+    import sqlite3
+    conn = sqlite3.connect(cfg.db)
+    try:
+        assert conn.execute("UPDATE events SET title = ?", ("这个产品不对中国大陆开放",)).rowcount > 0
+        conn.commit()
+    finally:
+        conn.close()
+    body = TestClient(create_app(config=cfg)).get("/api/events", params={"limit": 1000}).text
+    assert "这个产品不对国内开放" in body and "中国大陆" not in body
+
+
 def test_stats(client):
     s = client.get("/api/stats").json()
     assert s["items"] == 2 and s["events"] == 2 and s["cards"] == 1

@@ -10,7 +10,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from . import emergent, llm, source_config
+from . import emergent, llm, source_config, themes
 from .cards import make_card
 from .cluster import cluster
 from .config import Config
@@ -168,7 +168,7 @@ def triage_order(pending: list[tuple[Event, ScoreBreakdown]], budget: int) -> li
 # with, for good: on 2026-12-18, 49 of the 70 tech leads at 50+ still carried a verdict from the previous model
 # and prompt, which a reference model had shown to score about 9 points high.
 
-_LATER_REASONS = ("LLM 研判", "中文圈", "中文网页", "全网中文网页", "国内需求热度")  # added to a breakdown after the rules ran
+_LATER_REASONS = ("LLM 研判", "待 LLM 研判", "中文圈", "中文网页", "全网中文网页", "国内需求热度")  # added to a breakdown after the rules ran
 REJUDGE_DAYS = 30
 
 
@@ -190,6 +190,9 @@ def _stored_event(store: Store, row: Any, head: int = 5) -> tuple[Event, ScoreBr
                              metrics=it.get("metrics") if isinstance(it.get("metrics"), dict) else {}))
     ev = Event(id=row["id"], canonical_key=row["canonical_key"], title=row["title"], items=items,
                first_seen=datetime.fromisoformat(row["first_seen"]), first_source=row["first_source"], board=row["board"] or "tech")
+    key = row["canonical_key"][6:] if row["canonical_key"].startswith("topic:") else ""
+    if themes.is_theme(key):  # the judge is told what the theme is (and a ban theme is 需求吐槽), as in a run
+        ev.meta.update(themes.meta(key))
     bd = ScoreBreakdown.model_validate_json(row["breakdown_json"])
     reasons = [r for r in bd.reasons if not r.startswith(_LATER_REASONS)]
     rules = bd.model_copy(update={"reasons": reasons, "barrier_type": _rule_barrier(bd.hits, reasons, {it.get("source") for it in stored})})
@@ -202,7 +205,8 @@ def _rule_barrier(hits: dict[str, list[str]], reasons: list[str], sources: set[A
     Same order as Lens.classify and the fallbacks in Lens.score, read back from the hits and reasons."""
     from .lens import BARRIER_GROUPS, BARRIER_PTS, REGION_LOCK_PTS
     scores = {g: len(hits.get(g, [])) * BARRIER_PTS[g] for g in BARRIER_GROUPS}
-    locked = any("不对中国大陆直接提供服务" in r for r in reasons)
+    # Reasons stored before the wording change say 中国大陆; both mark the same region lock.
+    locked = any("不对国内直接提供服务" in r or "不对中国大陆直接提供服务" in r for r in reasons)
     if locked:
         scores["access_barrier"] += REGION_LOCK_PTS
     if "policy_watch" in sources:
@@ -214,52 +218,150 @@ def _rule_barrier(hits: dict[str, list[str]], reasons: list[str], sources: set[A
     return "复刻差" if clones >= 2 or any(r.startswith("复刻差：海外已有收入证据") for r in reasons) else "无"
 
 
+def restore_risk_points(bd: ScoreBreakdown) -> None:
+    """A lead stored before 2026-12-20 lost 4 rule points per risk word (lens.py, risk component): give them back,
+    as the current lens scores it (risk words are a tag now). In place; the rule score moves with it."""
+    from .lens import RISK_TAG
+    full = 10.0
+    lost = full - float(bd.components.get("risk", full))
+    if lost <= 0:
+        return
+    bd.components["risk"] = full
+    if "rule" in bd.components:
+        bd.components["rule"] = round(min(100.0, bd.components["rule"] + lost), 1)
+    bd.reasons = [f"{RISK_TAG}{r[len('风险：涉及 '):].rsplit('（', 1)[0]}（标签，不扣分）" if r.startswith("风险：涉及 ") else r
+                  for r in bd.reasons]
+
+
+def rule_score_of(bd: ScoreBreakdown) -> float:
+    """The rule part of a stored tech lead's score. Stored since 2026-12-20 (components["rule"]); before that the
+    total was (0.4 × rule + 0.6 × verdict) + saturation penalty, so it is worked back from that."""
+    if "rule" in bd.components:
+        return float(bd.components["rule"])
+    if "llm" not in bd.components:
+        return float(bd.total) - sum(bd.penalties.get(k, 0) for k in LATER_PENALTIES)
+    pen = sum(bd.penalties.get(k, 0) for k in LATER_PENALTIES)
+    return max(0.0, (bd.total - pen - 0.6 * bd.components["llm"]) / 0.4)
+
+
+LATER_PENALTIES = ("zh_saturated", "unjudged")  # put on after the rules ran, not part of the rule score
+
+
 def rejudge_outdated(store: Store, min_score: float, before: datetime, limit: int = 200,
-                     now: datetime | None = None) -> dict[str, int]:
+                     now: datetime | None = None, days: int = REJUDGE_DAYS) -> dict[str, int]:
     """Judge again, by the current prompt, the stored tech leads at `min_score` or more whose verdict is from
     an older VERDICT_VERSION and that no run touches any more (updated_at < `before`).
 
-    Only the model's share of the score moves: total += 0.6 × (new − old model score). The rule part and a
-    saturation penalty are from the lead's last run in the window and stay; the Chinese-diffusion check is
-    carried over. A failed call leaves the lead as it is, for the next run."""
+    The score is rebuilt the way a run builds it: rule score (from the lead's last run in the window, kept) +
+    the new verdict through llm.blend(), then the saturation penalty from the carried-over Chinese-diffusion check
+    (dropped when the new verdict already says the Chinese supply is 很多). A failed call leaves the lead as it is,
+    for the next run. `min_score=0, before=now, limit=huge` = rescore every judged tech lead of the last `days`."""
     now = now or datetime.now(timezone.utc)
     rows = store.conn.execute(
         "SELECT id, canonical_key, title, score, breakdown_json, first_seen, first_source, items_json, llm_json, board"
-        " FROM events WHERE board='tech' AND lens='barrier_gap' AND score>=? AND updated_at<? AND first_seen>=? AND llm_json IS NOT NULL"
-        " ORDER BY score DESC", (min_score, before.isoformat(), (now - timedelta(days=REJUDGE_DAYS)).isoformat())).fetchall()
+        " FROM events WHERE board='tech' AND lens='barrier_gap' AND merged_into IS NULL AND score>=? AND updated_at<? AND first_seen>=? AND llm_json IS NOT NULL"
+        " ORDER BY score DESC", (min_score, before.isoformat(), (now - timedelta(days=days)).isoformat())).fetchall()
     todo = []
     for row in rows:
         old = json.loads(row["llm_json"]) or {}
         if old.get("_v") == llm.VERDICT_VERSION or old.get("opportunity_score") is None:
             continue
-        try:
-            todo.append((row, old, *_stored_event(store, row)))
+        try:  # a topic's judge samples across its sources (llm.sample_items): give it more than the first five
+            todo.append((row, old, *_stored_event(store, row, head=40 if row["canonical_key"].startswith("topic:") else 5)))
         except Exception as e:  # one odd row must not stop the rest
             log.warning("rejudge %s: cannot rebuild (%s: %s)", row["id"], type(e).__name__, str(e)[:120])
         if len(todo) >= limit:
             break
     stats = {"due": len(todo), "done": 0, "failed": 0, "below": 0}
-    for (row, old, ev, rules, n_items), new in zip(todo, llm.pmap(lambda t: llm.enrich(t[2], t[3]), todo)):
+    def judge(t):  # the lead's own size, not the first `head` posts rebuilt for the judge
+        stored = json.loads(t[0]["items_json"])
+        return llm.enrich(t[2], t[3], posts=len(stored), sources=len({it.get("source") for it in stored}))
+    for (row, old, ev, rules, n_items), new in zip(todo, llm.pmap(judge, todo)):
         if not new or new.get("opportunity_score") is None:
             stats["failed"] += 1
             continue
-        bd = ScoreBreakdown.model_validate_json(row["breakdown_json"])
-        was = bd.components.get("llm", float(old["opportunity_score"]))
-        total = round(max(0.0, bd.total + 0.6 * (new["opportunity_score"] - was)), 1)
-        rule = (bd.total - sum(v for k, v in bd.penalties.items() if k == "zh_saturated") - 0.6 * was) / 0.4
-        bd.reasons = [r for r in bd.reasons if not r.startswith("LLM 研判")]
-        bd.total = rule  # blend() works from the rule score
-        llm.blend(bd, new)
-        bd.total = total
-        new |= {"_n_items": n_items, "_v": llm.VERDICT_VERSION, "_rejudged": now.isoformat(), "_score_before": row["score"]}
         if "zh_check" in old:
             new["zh_check"] = old["zh_check"]
-        with store.conn:
-            store.conn.execute("UPDATE events SET score=?, barrier_type=?, breakdown_json=?, llm_json=? WHERE id=?",
-                               (bd.total, bd.barrier_type, bd.model_dump_json(), json.dumps(new, ensure_ascii=False), row["id"]))
+        new |= {"_n_items": n_items, "_v": llm.VERDICT_VERSION, "_rejudged": now.isoformat(), "_score_before": row["score"]}
+        bd = _apply_verdict(store, row, new)
         stats["done"] += 1
         stats["below"] += row["score"] >= min_score > bd.total
     return stats
+
+
+def _apply_verdict(store: Store, row: Any, verdict: dict) -> ScoreBreakdown:
+    """Rebuild a stored tech lead's score from its rule part and `verdict`, the way a run builds it, and save both."""
+    bd = ScoreBreakdown.model_validate_json(row["breakdown_json"])
+    restore_risk_points(bd)
+    bd.total = rule_score_of(bd)  # blend() works from the rule score
+    bd.penalties = {k: v for k, v in bd.penalties.items() if k not in LATER_PENALTIES}
+    bd.reasons = [r for r in bd.reasons if not r.startswith(("LLM 研判", "待 LLM 研判"))]
+    llm.blend(bd, verdict)
+    _saturation(bd, verdict, row["canonical_key"])
+    with store.conn:
+        store.conn.execute("UPDATE events SET score=?, barrier_type=?, breakdown_json=?, llm_json=? WHERE id=?",
+                           (bd.total, bd.barrier_type, bd.model_dump_json(), json.dumps(verdict, ensure_ascii=False), row["id"]))
+    return bd
+
+
+def reblend_stored(store: Store, now: datetime | None = None, days: int = REJUDGE_DAYS) -> dict[str, int]:
+    """Recompute, without any model call, the score of every stored tech lead judged by the current prompt:
+    llm.rubric_score() on the facts the verdict holds, then the same blend as a run. For changes to the rubric
+    or the blend; a changed prompt needs rejudge_outdated()."""
+    now = now or datetime.now(timezone.utc)
+    rows = store.conn.execute(
+        "SELECT id, canonical_key, score, breakdown_json, llm_json, items_json FROM events WHERE board='tech'"
+        " AND lens='barrier_gap' AND first_seen>=? AND llm_json IS NOT NULL",
+        ((now - timedelta(days=days)).isoformat(),)).fetchall()
+    stats = {"seen": len(rows), "done": 0, "changed": 0}
+    for row in rows:
+        verdict = json.loads(row["llm_json"]) or {}
+        if verdict.get("_v") != llm.VERDICT_VERSION or not isinstance(verdict.get("checks"), dict):
+            continue
+        if (money := llm.verified_revenue(json.loads(row["items_json"] or "[]"))):
+            verdict["ctx"] = {**{k: v for k, v in (verdict.get("ctx") or {}).items() if k not in ("usd_30d", "fast")}, **money}
+        rub = llm.rubric_score(verdict["checks"], verdict.get("ctx"), verdict)
+        if rub is None:
+            continue
+        verdict["opportunity_score"], verdict["score_parts"] = rub
+        bd = _apply_verdict(store, row, verdict)
+        stats["done"] += 1
+        stats["changed"] += bd.total != row["score"]
+    return stats
+
+
+def _saturation(bd: ScoreBreakdown, verdict: dict, canonical_key: str) -> None:
+    """Re-apply the zh_saturated penalty from a stored check (rescoring), with the same rule as _zh_diffusion."""
+    res = verdict.get("zh_check")
+    if not isinstance(res, dict) or _supply_known(verdict):
+        return
+    topic = canonical_key[6:] if canonical_key.startswith("topic:") else None
+    if topic and is_region_locked(topic, {}):
+        return
+    web = res.get("web") if isinstance(res.get("web"), dict) else None
+    if (int(web.get("hits") or 0) >= WEB_SATURATED) if web is not None else res.get("total", 0) >= ZH_SATURATED:
+        bd.penalties["zh_saturated"] = -10.0
+        bd.total = round(max(0.0, bd.total - 10.0), 1)
+
+
+def _supply_known(verdict: dict | None) -> bool:
+    """The verdict already scored a crowded Chinese market (rubric cn_supply=很多): no second penalty for it.
+    Before 2026-12-20 only the leads that happened to get a web check (8 per run) lost 10 points, so look-alike
+    代充 posts sat 10+ points apart."""
+    parts = (verdict or {}).get("score_parts") or {}
+    return "cn_supply" in parts and parts["cn_supply"] < 0
+
+
+UNJUDGED_CAP = 40.0  # a lead the judge has not read (failed call, over budget) can't outrank judged ones on rules alone
+
+
+def cap_unjudged(bd: ScoreBreakdown) -> None:
+    """Rule scores of big topics reach ~95 from post count alone; with a judge configured, an unjudged lead stays
+    at UNJUDGED_CAP or below until it is judged (the next run retries it)."""
+    if bd.total > UNJUDGED_CAP:
+        bd.penalties["unjudged"] = round(UNJUDGED_CAP - bd.total, 1)
+        bd.reasons.append(f"待 LLM 研判：规则分 {bd.total:.0f}，研判前最多按 {UNJUDGED_CAP:.0f} 分排")
+        bd.total = UNJUDGED_CAP
 
 
 def _still_fresh(cached: dict, n_items: int) -> bool:
@@ -314,7 +416,9 @@ def _zh_diffusion(scored, extras: dict[str, dict], min_score: float, store: Stor
                               + (f"、全网中文网页近 30 天 {web['hits']} 篇" if web else "") + "（锁区产品，讨论越多需求越大，不扣分）")
         elif web is not None:
             hits, term = int(web.get("hits") or 0), web.get("term")
-            if hits >= WEB_SATURATED:
+            if hits >= WEB_SATURATED and _supply_known(extra):
+                bd.reasons.append(f"中文网页近 30 天已有 {hits} 篇提到「{term}」（博查），研判已按国内同类很多计分，不重复扣分")
+            elif hits >= WEB_SATURATED:
                 pen = -10.0
                 bd.penalties["zh_saturated"] = pen
                 bd.total = round(bd.total + pen, 1)
@@ -325,6 +429,8 @@ def _zh_diffusion(scored, extras: dict[str, dict], min_score: float, store: Stor
                                   + (f"；V2EX「{res['term']}」{res['total']} 帖是同词误撞，不扣分" if collide else ""))
             else:
                 bd.reasons.append(f"全网中文网页近 30 天 {hits} 篇提到「{term}」（博查），开始扩散")
+        elif res and res.get("total", 0) >= ZH_SATURATED and _supply_known(extra):
+            bd.reasons.append(f"中文圈已有 {res['total']} 帖（V2EX「{res['term']}」），研判已按国内同类很多计分，不重复扣分")
         elif res and res.get("total", 0) >= ZH_SATURATED:
             pen = -10.0
             bd.penalties["zh_saturated"] = pen
@@ -345,7 +451,31 @@ def _run(config: Config, lens: Lens, store: Store, es: EventStore | None, now: d
     except Exception as e:  # detection must never break the run
         log.warning("emergent topics: %s", e)
         emergent_topics = {}
-    events = cluster([i for i in all_items if markets.board_of(i) == "tech"], emergent=emergent_topics,
+    from .cluster import THEME_DAYS, theme_backlog
+    tech = [i for i in all_items if markets.board_of(i) == "tech"]
+    older = [i for i in store.items(since=now - timedelta(days=THEME_DAYS))
+             if markets.board_of(i) == "tech" and i.published_at < since_dt]
+    # Posts that name a topic but are about somebody else's product keep their own identity (subjects.py).
+    assign: dict[str, str | None] = {}
+    subject_stats: dict[str, Any] = {}
+    if es is not None:
+        try:
+            from .subjects import Subjects, topic_posts
+            subj = Subjects(store.conn)
+            posts = topic_posts(tech + theme_backlog(tech, older, emergent_topics), emergent_topics)
+            if config.llm and not dry_run:
+                subject_stats = subj.judge(posts, now, emergent_topics)
+            assign = subj.assign({it.url: t for it, t in posts}, emergent_topics)
+            subject_stats["moved"] = len(assign)
+        except Exception as e:  # never break the run over this
+            log.warning("topic subjects: %s", e)
+    tech += theme_backlog(tech, older, emergent_topics, assign)
+    from .cluster import item_key
+    from .stories import Stories, story_backlog
+    story_links = Stories(store.conn).links() if es is not None else {}
+    tech += story_backlog({item_key(i) for i in tech}, [i for i in older if i.url not in {t.url for t in tech}],
+                          story_links, item_key)
+    events = cluster(tech, emergent=emergent_topics, story=story_links, assign=assign,
                      context=[i for i in all_items if markets.board_of(i) in ("tech", "cn")])
     # Prediction-market questions are supporting evidence on this board: they stay only inside an event
     # that other sources also report (a topic), never as an event of their own.
@@ -389,14 +519,25 @@ def _run(config: Config, lens: Lens, store: Store, es: EventStore | None, now: d
         for ev, bd in scored:
             if ev.id in extras:
                 llm.blend(bd, extras[ev.id])
+            else:
+                cap_unjudged(bd)
         zh_checked = _zh_diffusion(scored, extras, config.thresholds.min_score, store, prev_zh, now)
         scored.sort(key=lambda eb: eb[1].total, reverse=True)
 
+    merged, story_stats = 0, {}
     if es is not None:
         es.save_events(scored, lens.name, now)  # all scored events, for the web UI
+        # posts that ran as events of their own before their topic/theme formed: the topic card holds them now
+        merged = es.mark_merged([ev for ev, _ in scored], "tech", since=now - timedelta(days=THEME_DAYS + 1))
         if not dry_run:
             for eid, extra in extras.items():
                 es.set_llm(eid, extra)
+            # events retelling one story (stories.py): new candidate pairs judged, confirmed ones merged
+            if os.environ.get("FS_STORY_MERGE", "1") != "0":
+                try:
+                    story_stats = Stories(store.conn).run(now, judge=use_llm)
+                except Exception as e:  # never break the run
+                    log.warning("story merge: %s: %s", type(e).__name__, e)
     above = [(e, b) for e, b in scored if b.total >= config.thresholds.min_score]
     fresh = above if dry_run else [(e, b) for e, b in above if not already_sent(store, e.id, lens.name)]
     picked = fresh[: config.thresholds.max_cards]
@@ -461,6 +602,9 @@ def _run(config: Config, lens: Lens, store: Store, es: EventStore | None, now: d
         "digest_sent": digest_n,
         "items": counts,
         "events": len(events),
+        "merged_into_topics": merged,
+        "story_merge": story_stats,
+        "topic_subjects": subject_stats,
         "emergent_topics": sorted(emergent_topics),
         "scored": len(scored),
         "dropped_risk": dropped,

@@ -165,7 +165,7 @@ keywords:
     - 副业
 
 risk:
-  # each hit removes points from the 10-point risk component
+  # tags only (shown on the card, used to hold back how-to briefs); no points since 2026-12-20
   flagged:
     - scrape
     - bypass
@@ -184,7 +184,7 @@ risk:
     - 接码
     - 换汇
     - 外汇额度
-  # any hit drops the event entirely
+  # tags only as well (until 2026-12-20 any hit dropped the event)
   severe:
     - 地下钱庄
     - 对敲

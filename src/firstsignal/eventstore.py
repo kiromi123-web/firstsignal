@@ -60,6 +60,9 @@ class EventStore:
         if "board" not in cols:  # migration: boards added 2026-12
             self.conn.execute("ALTER TABLE events ADD COLUMN board TEXT NOT NULL DEFAULT 'tech'")
             self.conn.commit()
+        if "merged_into" not in cols:  # migration 2026-12-20: posts absorbed by a topic/theme card
+            self.conn.execute("ALTER TABLE events ADD COLUMN merged_into TEXT")
+            self.conn.commit()
 
     # events
     def save_events(self, scored: list[tuple[Event, ScoreBreakdown]], lens: str,
@@ -79,12 +82,45 @@ class EventStore:
                     breakdown_json=excluded.breakdown_json, first_seen=excluded.first_seen,
                     first_source=excluded.first_source, layer_first_seen_json=excluded.layer_first_seen_json,
                     items_json=excluded.items_json, lens=excluded.lens, updated_at=excluded.updated_at,
-                    board=excluded.board""",
+                    board=excluded.board, merged_into=NULL""",
                     (ev.id, ev.canonical_key, ev.title, bd.total, bd.barrier_type, bd.model_dump_json(),
                      _iso(ev.first_seen), ev.first_source, json.dumps(layers),
                      json.dumps(items, ensure_ascii=False, default=str), lens, ts, ev.board),
                 )
         return len(scored)
+
+    def mark_merged(self, events: list[Event], board: str, since: datetime) -> int:
+        """Hide stored events whose every post now sits in one event of this run (merged_into = its id).
+
+        Such an event was saved by an earlier run under another key: before its topic or theme formed, or
+        before its post was re-keyed (an HN post whose link moved from a blog to a video). No run rewrites it
+        once its posts live elsewhere. Nothing is deleted: the event keeps its verdict and stays reachable by
+        id; a later run that produces it on its own again clears the mark (save_events).
+        The other way round, an event hidden under a topic card of this run that no longer holds all of its
+        posts (the theme rule got stricter) comes back."""
+        owner = {it.url: ev.id for ev in events for it in ev.items}
+        if not owner:
+            return 0
+        ids = {ev.id for ev in events}
+        rows = self.conn.execute(
+            "SELECT id, items_json FROM events WHERE board=? AND merged_into IS NULL AND canonical_key NOT LIKE 'topic:%'"
+            " AND first_seen >= ?", (board, _iso(since))).fetchall()
+        hits = []
+        for eid, items_json in rows:
+            urls = {i.get("url") for i in json.loads(items_json)}
+            to = {owner.get(u) for u in urls}
+            if eid not in ids and urls and len(to) == 1 and None not in to:
+                hits.append((to.pop(), eid))
+        topic_urls = {ev.id: {it.url for it in ev.items} for ev in events if ev.canonical_key.startswith("topic:")}
+        released = [eid for eid, into, items_json in self.conn.execute(
+            "SELECT id, merged_into, items_json FROM events WHERE board=? AND merged_into IN (SELECT value FROM json_each(?))",
+            (board, json.dumps(sorted(topic_urls)))) if not {i.get("url") for i in json.loads(items_json)} <= topic_urls[into]]
+        with self.conn:
+            if hits:
+                self.conn.executemany("UPDATE events SET merged_into=? WHERE id=?", hits)
+            if released:
+                self.conn.executemany("UPDATE events SET merged_into=NULL WHERE id=?", [(e,) for e in released])
+        return len(hits)
 
     def get_llm(self, event_id: str) -> dict[str, Any] | None:
         row = self.conn.execute("SELECT llm_json FROM events WHERE id=?", (event_id,)).fetchone()
@@ -100,7 +136,7 @@ class EventStore:
         """(event_id, title, context) for non-Chinese events without a verdict headline or a translation."""
         rows = self.conn.execute(
             """SELECT e.id, e.title, e.items_json, e.llm_json FROM events e LEFT JOIN zh_titles z ON z.event_id=e.id
-               WHERE z.event_id IS NULL OR z.src_title != e.title ORDER BY e.score DESC""").fetchall()
+               WHERE e.merged_into IS NULL AND (z.event_id IS NULL OR z.src_title != e.title) ORDER BY e.score DESC""").fetchall()
         out = []
         for eid, title, items_json, llm_json in rows:
             if _CJK.search(title) or (llm_json and json.loads(llm_json).get("headline_zh")):
@@ -132,6 +168,7 @@ class EventStore:
             "items": json.loads(r["items_json"]),
             "llm": json.loads(r["llm_json"]) if r["llm_json"] else None,
             "lens": r["lens"], "updated_at": r["updated_at"], "board": r["board"],
+            "merged_into": r["merged_into"] if "merged_into" in r.keys() else None,
             "title_zh": r["title_zh"] if "title_zh" in r.keys() and r["src_title"] == r["title"] else None,
             "gist_zh": r["gist_zh"] if "gist_zh" in r.keys() and r["src_title"] == r["title"] else None,
         }
@@ -143,7 +180,7 @@ class EventStore:
         """sort: "score" (stored score — briefs, reviews, picks, chat rely on it), "hot" (score with time
         decay, see ranking.py; the feed default) or "new" (first_seen). `limit` cuts after sorting.
         Every event carries `display_score` / `last_active`; `score` itself is never changed."""
-        sql, args = _SELECT + " WHERE 1=1", []
+        sql, args = _SELECT + " WHERE e.merged_into IS NULL", []
         if board:
             sql += " AND e.board = ?"
             args.append(board)

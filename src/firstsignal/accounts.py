@@ -33,7 +33,8 @@ CREATE TABLE IF NOT EXISTS user_boards (
     id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, name TEXT NOT NULL, description TEXT,
     keywords_en TEXT NOT NULL DEFAULT '[]', keywords_zh TEXT NOT NULL DEFAULT '[]',
     sources TEXT NOT NULL DEFAULT '[]', enabled INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL, last_run_at TEXT, last_status TEXT, last_count INTEGER
+    created_at TEXT NOT NULL, last_run_at TEXT, last_status TEXT, last_count INTEGER,
+    pinned INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_user_boards_user ON user_boards(user_id);
 """
@@ -63,6 +64,9 @@ class Accounts:
         self.conn = store.conn if isinstance(store, Store) else store
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(SCHEMA)
+        if "pinned" not in {r[1] for r in self.conn.execute("PRAGMA table_info(user_boards)")}:  # databases from before
+            self.conn.execute("ALTER TABLE user_boards ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
+            self.conn.commit()
 
     def users_mode(self) -> bool:
         return False  # always the open single-user mode
@@ -71,6 +75,9 @@ class Accounts:
         return None
 
     def session_user(self, token: str | None) -> dict[str, Any] | None:
+        return None
+
+    def user_by_email(self, email: str) -> dict[str, Any] | None:
         return None
 
     def entitlements(self, user: dict[str, Any] | None = None) -> dict[str, Any]:

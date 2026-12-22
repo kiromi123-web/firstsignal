@@ -1,13 +1,14 @@
-"""Command-line interface: `firstsignal run|sources|cards|review|serve`."""
+"""Command-line interface: `firstsignal run|sources|cards|review|serve|boards`."""
 
 from __future__ import annotations
 
 import json
 import logging
 import os
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Any, Iterator, Optional
 
 import typer
 
@@ -121,6 +122,98 @@ def review(config: Optional[Path] = ConfigOpt,
 
 
 @app.command()
+def rescore(config: Optional[Path] = ConfigOpt,
+            days: int = typer.Option(30, help="Judged tech leads first seen in the last N days"),
+            min_score: float = typer.Option(0.0, help="Only leads whose current score is at least this"),
+            limit: int = typer.Option(100000, help="At most this many leads (highest score first)"),
+            no_judge: bool = typer.Option(False, "--no-judge",
+                                          help="No model calls: recompute scores from the facts the current verdicts hold"),
+            board: str = typer.Option("tech", help="tech, or a market board (cn / stocks / crypto)")) -> None:
+    """Judge every stored lead of a board again by its current prompt and rebuild its score (after a scoring change)."""
+    from . import llm, markets, pipeline
+
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    if board != "tech":
+        if board not in markets.MARKET_BOARDS:
+            raise typer.BadParameter(f"unknown board {board!r}")
+        if no_judge and board == "cn":  # the cn rubric from stored facts
+            store = Store(load_config(_config_path(config)).db)
+            try:
+                typer.echo(json.dumps(markets.reblend_stored(store, board, days=days), ensure_ascii=False))
+            finally:
+                store.close()
+            return
+        # stocks: halt notices and quotes are settled by rule and ceiling, quote-only cards join their announcement's
+        # card; `due` = the calls a full run makes
+        if no_judge and board == "stocks":
+            store = Store(load_config(_config_path(config)).db)
+            try:
+                stats = markets.rejudge_stored(store, board, days=days, limit=limit, use_llm=False)
+            finally:
+                store.close()
+            typer.echo(json.dumps(stats, ensure_ascii=False))
+            return
+        if no_judge or not llm.configured():
+            raise typer.BadParameter("stocks / crypto are rescored by judging again: set FS_LLM_* and drop --no-judge")
+        store = Store(load_config(_config_path(config)).db)
+        try:
+            stats = markets.rejudge_stored(store, board, days=days, limit=limit)
+        finally:
+            store.close()
+        stats["model_requests"] = llm.REQUESTS[0]
+        typer.echo(json.dumps(stats, ensure_ascii=False))
+        return
+    if no_judge:
+        store = Store(load_config(_config_path(config)).db)
+        try:
+            typer.echo(json.dumps(pipeline.reblend_stored(store, days=days), ensure_ascii=False))
+        finally:
+            store.close()
+        return
+    if not llm.configured():
+        raise typer.BadParameter("FS_LLM_BASE_URL / FS_LLM_API_KEY / FS_LLM_MODEL are not set")
+    cfg = load_config(_config_path(config))
+    store = Store(cfg.db)
+    try:
+        now = datetime.now(timezone.utc)
+        stats = pipeline.rejudge_outdated(store, min_score, before=now, limit=limit, now=now, days=days)
+    finally:
+        store.close()
+    stats["model_requests"] = llm.REQUESTS[0]
+    typer.echo(json.dumps(stats, ensure_ascii=False))
+
+
+@app.command("split-topics")
+def split_topics(config: Optional[Path] = ConfigOpt,
+                 days: int = typer.Option(7, help="Tech topic cards updated in the last N days"),
+                 classify_only: bool = typer.Option(False, "--classify-only",
+                                                    help="Only classify the posts (cached); change no event")) -> None:
+    """Take posts about a third-party product (or something else of the same name) out of stored topic cards:
+    each becomes an event of its own, judged as a lead; the cards are judged again on what they keep."""
+    from . import llm, subjects
+    from .eventstore import EventStore
+    from .lens import Lens
+
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    if not llm.configured():
+        raise typer.BadParameter("FS_LLM_BASE_URL / FS_LLM_API_KEY / FS_LLM_MODEL are not set")
+    cfg = load_config(_config_path(config))
+    store = Store(cfg.db)
+    try:
+        now = datetime.now(timezone.utc)
+        if classify_only:
+            stats = subjects.classify_stored(store, now, days=days)
+        else:
+            stats = subjects.split_stored(store, EventStore(store), Lens.load(cfg.lens_path()), now, days=days,
+                                          min_score=cfg.thresholds.min_score)
+            stats["split"] = len(stats["split"])
+    finally:
+        store.close()
+    stats["model_requests"] = llm.REQUESTS[0]
+    typer.echo(json.dumps(stats, ensure_ascii=False))
+
+
+@app.command()
 def serve(config: Optional[Path] = ConfigOpt,
           host: str = typer.Option("127.0.0.1", help="Bind address (0.0.0.0 for LAN/Docker)"),
           port: int = typer.Option(8000, help="HTTP port"),
@@ -138,6 +231,112 @@ def serve(config: Optional[Path] = ConfigOpt,
     typer.echo(f"FirstSignal web on http://{host}:{port}  config={path or 'defaults'}  "
                f"interval={interval or 'manual'}")
     uvicorn.run(create_app(path, interval=interval), host=host, port=port, log_level="info")
+
+
+# ── boards: 自建板块 / 常驻板块 from the shell ──
+# Safe next to a running web process: every command is one short write transaction on the WAL database.
+
+boards_app = typer.Typer(add_completion=False, no_args_is_help=True,
+                         help="Custom boards: list them, pin one for every user (常驻板块), unpin, add a pinned board.")
+app.add_typer(boards_app, name="boards")
+
+DbOpt = typer.Option(None, "--db", help="SQLite database path (instead of the one in the config)")
+
+
+@contextmanager
+def _boards(config: Optional[Path], db: Optional[Path]) -> Iterator[tuple[Store, Any]]:
+    """(store, Boards) on the configured database; AuthError → message on stderr, exit code 1."""
+    from .accounts import Accounts, AuthError
+    from .custom_boards import Boards
+
+    path = Path(db) if db else Path(load_config(_config_path(config)).db)
+    if not path.exists():  # a wrong path must not quietly create an empty database
+        typer.echo(f"no database at {path}", err=True)
+        raise typer.Exit(1)
+    store = Store(path)
+    try:
+        yield store, Boards(Accounts(store))
+    except AuthError as e:
+        typer.echo(f"failed: {e}", err=True)
+        raise typer.Exit(1) from e
+    finally:
+        store.close()
+
+
+def _board_events(store: Store, board: str) -> int:
+    if store.conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='events'").fetchone() is None:
+        return 0
+    return store.conn.execute("SELECT COUNT(*) FROM events WHERE board=?", (board,)).fetchone()[0]
+
+
+@boards_app.command("list")
+def boards_list(config: Optional[Path] = ConfigOpt, db: Optional[Path] = DbOpt) -> None:
+    """Every custom board: id, pinned or whose it is, stored events, last collection, name and keywords."""
+    with _boards(config, db) as (store, bs):
+        rows = bs.list(None, all_users=True)
+        if not rows:
+            typer.echo("no custom boards")
+        for b in rows:
+            who = "pinned" if b["pinned"] else (b.get("owner") or f"user#{b['user_id']}")
+            kws = ", ".join(b["keywords_zh"] + b["keywords_en"])
+            typer.echo(f"#{b['id']:<4} {who:<28} events={_board_events(store, b['board']):<6} "
+                       f"last_run={b['last_run_at'] or 'never':<26} {b['name']}  [{kws}]")
+
+
+@boards_app.command("pin")
+def boards_pin(board_id: int = typer.Argument(..., help="Board id (see `boards list`)"),
+               config: Optional[Path] = ConfigOpt, db: Optional[Path] = DbOpt) -> None:
+    """Make a board 常驻: every user sees it; it leaves its creator and their quota. Its events are kept."""
+    with _boards(config, db) as (store, bs):
+        was = bs.get(board_id)
+        b = bs.pin(board_id)
+        typer.echo(f"board #{b['id']} {b['name']} {'was already pinned' if was['pinned'] else 'is now pinned'} "
+                   f"({_board_events(store, b['board'])} events under {b['board']})")
+
+
+@boards_app.command("unpin")
+def boards_unpin(board_id: int = typer.Argument(..., help="Board id (see `boards list`)"),
+                 owner: Optional[str] = typer.Option(None, "--owner", help="E-mail of the account the board goes to "
+                                                     "(needed when accounts exist; it counts toward that account's quota)"),
+                 config: Optional[Path] = ConfigOpt, db: Optional[Path] = DbOpt) -> None:
+    """Turn a pinned board back into an ordinary custom board of --owner. Its events are kept."""
+    with _boards(config, db) as (_, bs):
+        user = None
+        if owner:
+            user = bs.acc.user_by_email(owner)
+            if user is None:
+                typer.echo(f"failed: no account {owner}", err=True)
+                raise typer.Exit(1)
+        was = bs.get(board_id)
+        b = bs.unpin(board_id, user)
+        if was and not was["pinned"]:
+            typer.echo(f"board #{b['id']} {b['name']} is not pinned (nothing changed)")
+        else:
+            typer.echo(f"board #{b['id']} {b['name']} is no longer pinned; owner: {user['email'] if user else 'none'}")
+
+
+@boards_app.command("add")
+def boards_add(name: str = typer.Option(..., "--name", help="Board name (up to 30 characters)"),
+               pinned: bool = typer.Option(False, "--pinned", help="Create it as a 常驻板块 (the only kind this command creates)"),
+               zh: str = typer.Option("", "--zh", help="Chinese keywords, comma separated (up to 8)"),
+               en: str = typer.Option("", "--en", help="English keywords, comma separated (up to 8)"),
+               description: str = typer.Option("", "--description", help="What the board tracks; the AI judge reads it"),
+               config: Optional[Path] = ConfigOpt, db: Optional[Path] = DbOpt) -> None:
+    """Create a pinned board. Running it again with the same --name changes nothing and creates no second board."""
+    if not pinned:
+        raise typer.BadParameter("only pinned boards are created from the shell: add --pinned "
+                                 "(users create their own boards in the web UI)")
+    with _boards(config, db) as (_, bs):
+        b, created = bs.create_pinned(name, description, en, zh)
+        kws = ", ".join(b["keywords_zh"] + b["keywords_en"])
+        if created:
+            typer.echo(f"created pinned board #{b['id']} {b['name']}  [{kws}]  (first collection on the next scan)")
+            same = [x for x in bs.list(None, all_users=True) if not x["pinned"] and x["name"].lower() == b["name"].lower()]
+            for x in same:
+                typer.echo(f"note: board #{x['id']} of {x.get('owner') or 'nobody'} has the same name and is not pinned; "
+                           f"it was left as it is", err=True)
+        else:
+            typer.echo(f"pinned board #{b['id']} {b['name']} already exists, left unchanged  [{kws}]")
 
 
 if __name__ == "__main__":

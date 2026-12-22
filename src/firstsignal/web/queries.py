@@ -76,18 +76,18 @@ def stats(cfg: Config, es: EventStore, store: Store, board: str = "tech") -> dic
     running = conn.execute("SELECT id FROM runs WHERE status='running' ORDER BY started_at DESC").fetchone()
     return {
         "items": conn.execute("SELECT COUNT(*) FROM raw_items").fetchone()[0],
-        "events": conn.execute("SELECT COUNT(*) FROM events WHERE board=?", (board,)).fetchone()[0],
-        "events_today": conn.execute("SELECT COUNT(*) FROM events WHERE board=? AND first_seen >= ?",
+        "events": conn.execute("SELECT COUNT(*) FROM events WHERE board=? AND merged_into IS NULL", (board,)).fetchone()[0],
+        "events_today": conn.execute("SELECT COUNT(*) FROM events WHERE board=? AND merged_into IS NULL AND first_seen >= ?",
                                      (board, today_iso)).fetchone()[0],
         # events per whole-point score, so the feed's 「≥N 分」 count covers the board, not just the loaded page
         "score_hist": {int(r[0]): r[1] for r in conn.execute(
-            "SELECT CAST(score AS INTEGER), COUNT(*) FROM events WHERE board=? GROUP BY 1", (board,))},
-        "events_above_min": conn.execute("SELECT COUNT(*) FROM events WHERE board=? AND score >= ?",
+            "SELECT CAST(score AS INTEGER), COUNT(*) FROM events WHERE board=? AND merged_into IS NULL GROUP BY 1", (board,))},
+        "events_above_min": conn.execute("SELECT COUNT(*) FROM events WHERE board=? AND merged_into IS NULL AND score >= ?",
                                          (board, min_score)).fetchone()[0],
         "cards": (conn.execute("SELECT COUNT(*) FROM cards WHERE lens=?", (board,)) if board != "tech" else
                   conn.execute("SELECT COUNT(*) FROM cards WHERE lens NOT IN ('stocks','crypto')")).fetchone()[0],
         "board": board,
-        "boards": {r[0]: r[1] for r in conn.execute("SELECT board, COUNT(*) FROM events GROUP BY board")},
+        "boards": {r[0]: r[1] for r in conn.execute("SELECT board, COUNT(*) FROM events WHERE merged_into IS NULL GROUP BY board")},
         "min_score": min_score,
         "candidate_score": cfg.thresholds.candidate_score,
         "lens": cfg.lens,

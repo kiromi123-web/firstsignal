@@ -58,32 +58,33 @@ export const BOARDS = {
   crypto: { label: "加密货币", route: "#/crypto", chipLabel: "事件类型",
     chips: cats(["上币", "下架", "安全事件", "监管", "资金异动", "热度异动", "行业新闻"]),
     empty: "交易所上币（Coinbase / OKX / Upbit / 币安）、安全事件、TVL 异动，下一次扫描后出现。",
-    note: "仅为公开新闻与链上事件整理，不提供交易服务、价格或任何投资建议。中国大陆禁止虚拟货币相关业务活动，请遵守当地法律。" },
+    note: "仅为公开新闻与链上事件整理，不提供交易服务、价格或任何投资建议。国内禁止虚拟货币相关业务活动，请遵守当地法律。" },
 };
 
 export const LAYER_ZH = { fact: "事实", primary: "一手", money: "收入", hype: "扩散", diffusion: "扩散", discussion: "讨论", zh: "中文圈" };
 export const SOURCE_ZH = {
-  hackernews: "Hacker News", github: "GitHub", policy_watch: "政策页监控",
+  hackernews: "Hacker News", github: "GitHub", github_trending: "GitHub Trending", policy_watch: "政策页监控",
   reddit: "Reddit", x: "X / Twitter", rss: "RSS",
   huggingface: "Hugging Face", producthunt: "Product Hunt", v2ex: "V2EX", linuxdo: "linux.do",
   appstore: "App Store 榜单", metaads: "Meta 广告库",
   sec_edgar: "SEC EDGAR", nasdaq_halts: "Nasdaq 停牌", hkex_news: "港交所披露易", cninfo: "巨潮资讯",
-  market_news: "官方新闻稿", price_moves: "股价异动", brave_search: "Brave 搜索", reddit_arctic: "Reddit", polygon_movers: "美股全市场异动", exchange_listings: "交易所上币", binance_ann: "币安公告",
+  market_news: "官方新闻稿", price_moves: "股价异动", brave_search: "Brave 搜索", reddit_arctic: "Reddit", reddit_apify: "Reddit（Apify）", trustmrr: "TrustMRR", polygon_movers: "美股全市场异动", exchange_listings: "交易所上币", binance_ann: "币安公告",
   coingecko_trending: "CoinGecko 热搜", polymarket: "Polymarket 预测市场",
   baidu_hot: "百度热搜", bilibili_hot: "B站热门", douyin_hot: "抖音热榜", toutiao_hot: "头条热榜", juejin_hot: "掘金",
   wallstcn_live: "华尔街见闻", thepaper_hot: "澎湃新闻", cn_tech_news: "国内科技媒体", google_news: "Google News",
   gdelt: "GDELT", lobsters: "Lobsters", devto: "DEV", techmeme: "Techmeme", arxiv: "arXiv", telegram: "Telegram", youtube: "YouTube", defillama: "DeFiLlama", crypto_news: "加密媒体",
 };
 export const COMP_ZH = {
-  llm: "LLM 研判", freshness: "早（信息差）", evidence: "证据强度", velocity: "增速",
+  llm: "LLM 研判", rule: "规则分（只微调 ±6）", freshness: "早（信息差）", evidence: "证据强度", velocity: "增速",
   barrier: "门槛", demand: "需求", risk: "合规风险", spread: "扩散广度",
   category: "事件重要性", authority: "信源权威", confirm: "多源印证", heat: "热度/规模",
 };
-export const COMP_MAX = { freshness: 25, evidence: 20, velocity: 15, barrier: 20, demand: 10, risk: 10, spread: 10, llm: 100,
+export const COMP_MAX = { freshness: 25, evidence: 20, velocity: 15, barrier: 20, demand: 10, risk: 10, spread: 10, llm: 100, rule: 100,
   category: 35, authority: 20, confirm: 15, heat: 15 };
-export const PEN_ZH = { late_signal: "晚期信号", no_gap_signal: "无门槛/收入/需求信号", routine: "例行/软文", unjudged: "待 LLM 研判" };
+export const PEN_ZH = { late_signal: "晚期信号", no_gap_signal: "无门槛/收入/需求信号", routine: "例行/软文", unjudged: "待 LLM 研判", zh_saturated: "中文圈已饱和", halt_cap: "停牌封顶", move_cap: "异动封顶" };
 export const METRIC_ZH = {
   points: "HN 分", num_comments: "评论", stars: "Star", forks: "Fork", score: "赞",
+  stars_week: "一周涨星", stars_today: "今日涨星", stars_per_day: "涨星/天", stars_per_day_avg: "历史均值/天", stars_per_day_24h: "近 24h 涨星/天",
   likes: "赞", retweets: "转发", lines_changed: "变更行", language: "语言",
   downloads: "下载", trendingScore: "热度", votes: "票数", comments: "评论", replies: "回复",
   ticker: "代码", change_pct: "涨跌 %", price: "现价", form: "表格", halt_code: "停牌代码", exchange: "交易所", amount_usd: "损失 $",

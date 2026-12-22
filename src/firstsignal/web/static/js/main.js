@@ -41,12 +41,13 @@ function parseRoute() {
 function buildNav() {
   const me = getMe();
   const builtin = (me.boards || []).map((b) => `<a href="${esc(ROUTE_OF[b.id])}" data-route="${esc(b.id)}">${esc(b.label)}</a>`);
-  const locked = (me.locked_boards || []).map((b) => `<a class="locked" href="${esc(ROUTE_OF[b.id])}" data-route="${esc(b.id)}" title="未启用">${esc(b.label)}</a>`);
+  // 常驻板块：和内置板块同级，排在它们后面、分隔线前面，不带自建板块的 ◆ 标记
+  const pinned = (me.pinned_boards || []).map((b) => `<a href="#/b/${encodeURIComponent(b.id)}" data-route="${esc(b.board)}" title="${esc(b.description || "")}">${esc(b.name)}</a>`);
   const custom = (me.custom_boards || []).map((b) => `<a class="custom" href="#/b/${encodeURIComponent(b.id)}" data-route="${esc(b.board)}" title="${esc(b.description || "")}">${esc(b.name)}</a>`);
   const launch = [`<a href="#/picks" data-route="picks">本周精选</a>`, `<a href="#/projects" data-route="projects">我的项目</a>`];
   // 政策页监控是运维视图（快照、原始差异、解读结论），只给管理员；用户在情报流里看到的是读懂之后的变更。
   const tools = [`<a href="#/follow" data-route="follow">博主跟踪</a>`, ...(isAdmin() ? [`<a href="#/policy" data-route="policy">政策页监控</a>`, `<a href="#/sources" data-route="sources">信源</a>`] : [])];
-  $("#nav").innerHTML = [...builtin, ...locked, '<span class="nav-sep"></span>', ...custom,
+  $("#nav").innerHTML = [...builtin, ...pinned, '<span class="nav-sep"></span>', ...custom,
     `<button type="button" class="nav-add" id="nav-add" title="新建自建板块">＋ 新建板块</button>`, '<span class="nav-sep"></span>', ...launch,
     '<span class="nav-sep"></span>', ...tools].join("");
   $("#nav-add").onclick = () => openBoardModal();
@@ -54,9 +55,8 @@ function buildNav() {
   $("#acct").innerHTML = "";  // single-user edition: no account menu
 }
 
-function lockedView(board) {
-  const label = (getMe().locked_boards || []).find((b) => b.id === board)?.label || "这个板块";
-  return `<div class="view">${emptyState(`「${esc(label)}」未启用`, "这个板块在当前部署里没有启用。", "shield")}</div>`;
+function lockedView() {
+  return `<div class="view">${emptyState("这个板块没有启用", '<a class="link" href="#/">返回情报流</a>', "shield")}</div>`;
 }
 
 async function render() {

@@ -6,12 +6,18 @@ price_moves    : quotes for tickers the radar already saw (announcements in the 
                  reaction" lands in the same event (entity clustering) and earns the multi-source bonus.
                  Unofficial public endpoint: low volume (≤ a few hundred tickers per hour), self-use.
 polygon_movers : whole-US-market daily movers from Polygon.io grouped daily bars (free key, end-of-day).
+
+Amounts carry their unit. Tencent's field 37 (成交额) is in 万元 for A-shares and in the trading currency for
+Hong Kong and US quotes; until 2026-12-21 the text said 「成交额 452」 for 金科股份 (452 万元) and the judge wrote
+「成交仅 270 元」 on the card. Text and metrics now state the amount in the currency's own unit (quote_text,
+metrics amount / currency); upgrade() reads the items stored before that.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -24,6 +30,68 @@ from .base import Source, SourceSkipped, register
 from .markets_us import _us_eastern
 
 CST = timezone(timedelta(hours=8))
+CURRENCY = {"CN": "CNY", "HK": "HKD", "US": "USD"}  # what a market's prices and turnover are quoted in
+CURRENCY_ZH = {"CNY": "元", "HKD": "港元", "USD": "美元"}
+AMOUNT_SCALE = {"CN": 1e4}  # Tencent field 37: 万元 for A-shares, the currency's own unit for HK / US
+
+
+def money(amount: float, currency: str) -> str:
+    """「452 万元」 / 「5.448 亿港元」 / 「509 美元」: the unit is part of the number, so nobody reads 万元 as 元."""
+    unit = CURRENCY_ZH.get(currency, currency)
+    if amount >= 1e8:
+        return f"{amount / 1e8:.4g} 亿{unit}"
+    if amount >= 1e4:
+        return f"{amount / 1e4:.4g} 万{unit}"
+    return f"{amount:.0f} {unit}"
+
+
+def quote_text(market: str, price: float, prev: float | None = None, amount: float | None = None,
+               turnover: float | None = None, close: bool = False, approx: bool = False) -> str:
+    """The text of a price item. `amount` in the currency's own unit (元 / 港元 / 美元), None when unknown; a
+    turnover the endpoint does not provide (0 for every Hong Kong quote) is left out, not printed as 0.0%."""
+    cur = CURRENCY.get(market, "USD")
+    parts = [f"{'收盘' if close else '现价'} {price:g} {CURRENCY_ZH[cur]}"]
+    if prev:
+        parts.append(f"昨收 {prev:g} {CURRENCY_ZH[cur]}")
+    if amount is not None:
+        parts.append(f"成交额{'约' if close else ''} {money(amount, cur)}" if amount >= 1 else
+                     ("成交额不足 1 万元" if approx else "成交额 0（尚无成交）"))
+    if turnover:
+        parts.append(f"换手 {turnover:g}%")
+    return "，".join(parts)
+
+
+_OLD_QUOTE = re.compile(r"现价 ([\d.]+)，昨收 ([\d.]+)，成交额 (\d+)，换手 ([\d.]+)%")
+_OLD_BAR = re.compile(r"收盘 ([\d.]+)，成交额约 \$([\d.]+)M")
+
+
+def upgrade(item: RawItem) -> RawItem:
+    """A price item stored before 2026-12-21, with the text and metrics it would have now (a copy; any other item,
+    and a text that is not in the old form, as it is). What the old text holds: price_moves 「现价 0.46，昨收 0.51，
+    成交额 452，换手 1.23%」 — the amount is Tencent's field 37 rounded to a whole number: 万元 for an A-share (so
+    known to the nearest 万元, and 「0」 means under half a 万元), 港元 / 美元 for the others; polygon_movers
+    「收盘 2.29，成交额约 $492.7M」."""
+    m = item.metrics or {}
+    if item.source not in ("price_moves", "polygon_movers") or "change_pct" not in m:
+        return item
+    market = m.get("market") or "US"
+    more: dict[str, Any] = {"currency": CURRENCY.get(market, "USD")}
+    if item.source == "polygon_movers":
+        if not (old := _OLD_BAR.fullmatch(item.text or "")):
+            return item
+        price, amount = float(old.group(1)), float(old.group(2)) * 1e6
+        text = quote_text(market, price, amount=amount, close=True)
+        more.update(price=price, amount=amount)
+    else:
+        if not (old := _OLD_QUOTE.fullmatch(item.text or "")):
+            return item
+        price, prev, turnover = float(old.group(1)), float(old.group(2)), float(old.group(4))
+        amount = float(old.group(3)) * AMOUNT_SCALE.get(market, 1.0)
+        text = quote_text(market, price, prev, amount, turnover, approx=market in AMOUNT_SCALE)
+        more.update(amount=amount, name=item.title.split("（")[0])
+        if turnover:
+            more["turnover_pct"] = turnover
+    return item.model_copy(update={"text": text, "metrics": {**m, **more}})
 
 
 def tencent_code(entity: str) -> str | None:
@@ -61,8 +129,10 @@ def parse_quotes(text: str) -> dict[str, dict[str, Any]]:
         market = "US" if code.startswith("us") else "HK" if code.startswith("hk") else "CN"
         num = lambda i: float(f[i]) if f[i] not in ("", "-") else 0.0  # noqa: E731
         try:
+            # amount: field 37 in the currency's own unit (元 / 港元 / 美元) — it comes in 万元 for A-shares
             q = {"name": f[1], "price": num(3), "prev": num(4), "pct": num(32), "time": _quote_time(market, f[30]),
-                 "amount": num(37), "turnover": num(38), "mcap_yi": num(44), "market": market}
+                 "amount": num(37) * AMOUNT_SCALE.get(market, 1.0), "turnover": num(38), "mcap_yi": num(44),
+                 "market": market}
         except (ValueError, IndexError):
             continue
         if market == "CN":
@@ -135,10 +205,12 @@ class PriceMovesSource(Source):
                 source=self.name, layer=self.layer, external_id=f"{code}:{day:%Y%m%d}",
                 url=f"https://gu.qq.com/{code}",
                 title=f"{q['name']}（{ticker}{suffix}）股价异动 {pct:+.2f}%" + (f"（{'，'.join(tags)}）" if tags else ""),
-                text=f"现价 {q['price']}，昨收 {q['prev']}，成交额 {q['amount']:.0f}，换手 {q['turnover']}%",
+                text=quote_text(market, q["price"], q["prev"], q["amount"], q["turnover"]),
                 published_at=min(now, q["time"]),
                 metrics={"entity": ent, "ticker": ticker, "market": market, "change_pct": pct, "price": q["price"],
-                         "category_hint": "股价异动", "heat": min(15.0, abs(pct))},
+                         "category_hint": "股价异动", "heat": min(15.0, abs(pct)), "name": q["name"],
+                         "amount": q["amount"], "currency": CURRENCY[market],
+                         **({"turnover_pct": q["turnover"]} if q["turnover"] else {})},
             ))
         return out
 
@@ -195,9 +267,10 @@ class PolygonMoversSource(Source):
             out.append(RawItem(
                 source=self.name, layer=self.layer, external_id=f"{r['T']}:{d1:%Y%m%d}",
                 url=f"https://finance.yahoo.com/quote/{r['T']}", title=f"{r['T']} 日线异动 {pct:+.1f}%（{d1:%m-%d} 收盘）",
-                text=f"收盘 {r['c']}，成交额约 ${r['c'] * r.get('v', 0) / 1e6:.1f}M",
+                text=quote_text("US", r["c"], amount=r["c"] * r.get("v", 0), close=True),
                 published_at=min(now, d1.replace(hour=21, minute=0, second=0, microsecond=0)),
                 metrics={"entity": f"US:{r['T']}", "ticker": r["T"], "market": "US", "change_pct": round(pct, 2),
-                         "category_hint": "股价异动", "heat": min(15.0, abs(pct) / 3)},
+                         "category_hint": "股价异动", "heat": min(15.0, abs(pct) / 3), "price": r["c"],
+                         "amount": round(r["c"] * r.get("v", 0), 2), "currency": "USD"},
             ))
         return out

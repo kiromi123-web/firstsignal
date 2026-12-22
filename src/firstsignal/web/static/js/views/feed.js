@@ -1,6 +1,6 @@
 // 情报流 (default view): KPI strip, filter bar, event grid.
 import { api } from "../api.js";
-import { barrierChip, emptyState, errorState, miniTimeline, scoreRing, skeletons, sourceIcons } from "../components.js";
+import { barrierChip, emptyState, errorState, heatTitle, miniTimeline, scoreRing, skeletons, sourceIcons } from "../components.js";
 import { icon } from "../icons.js";
 import { $, $$, BARRIER_HINT, BARRIER_LABEL, BOARDS, SOURCE_ZH, debounce, esc, feedQuery, fmtBJ, relTime } from "../util.js";
 import { toast } from "../components.js";
@@ -21,11 +21,11 @@ const boardState = (b) => (states[b] ||= { threshold: null, showAll: false, barr
 const isTopic = (e) => (e.canonical_key || "").startsWith("topic:");
 const KINDS = [["", "全部"], ["lead", "具体线索"], ["topic", "热门话题"]];
 // 排序：按热度 = 原分数按板块半衰期随「最后一次有新动静」衰减（服务器算，默认）；按分数 = 原分数，翻老的高分用；
-// 按最新 = 首次出现时间。卡片上显示的始终是原分数。
+// 按最新 = 首次出现时间。按热度时卡片圆环显示衰减后的「热度」分（排序就按它），旁边标原分数和研判分；其余排序显示原分数。
 // 科技板块：填过「我的情况」的用户，事件上会带匹配度（fit），还可以「适合我优先」。
 const SORTS = [["hot", "按热度"], ["score", "按分数"], ["new", "按最新"]];
 const FIT_SORT = ["fit", "适合我优先"];
-const SORT_HINT = { hot: "分数按时间衰减：越久没有新动静越靠后（卡片上仍显示原分数）", score: "只按原分数排，老的高分线索也在前面", new: "按首次出现时间，最新的在前" };
+const SORT_HINT = { hot: "分数按时间衰减：越久没有新动静越靠后。圆环里是衰减后的热度分，旁边是原分数", score: "只按原分数排，老的高分线索也在前面", new: "按首次出现时间，最新的在前" };
 const serverSort = (s) => (s === "fit" ? "hot" : s || "hot");
 const fetchEvents = (s) => api.events(feedQuery({ board, sort: s, threshold: state.threshold, showAll: state.showAll }));
 const queryKey = () => JSON.stringify(feedQuery({ board, sort: state.sort, threshold: state.threshold, showAll: state.showAll }));
@@ -57,17 +57,19 @@ function kpis(stats, events) {
 }
 
 // 自建板块顶栏：关键词（AI 补充的带标记，可删）、上次搜索时间、这次新增几条。
+// 常驻板块对普通用户是只读的（can_edit 为 false）：看得到关键词和上次搜索时间，没有删词、刷新、编辑。
 function boardBar(b) {
+  const edit = b.can_edit !== false;
   const auto = new Set(b.auto_keywords || []);
-  const kw = (k, lang) => `<span class="kw${auto.has(k) ? " kw-auto" : ""}" title="${auto.has(k) ? "关键词太少时由 AI 补充的同义词，点 × 删除" : ""}">${esc(k)}${
-    auto.has(k) ? `<i>AI</i><button type="button" class="kw-x" data-kw="${esc(k)}" data-lang="${lang}" aria-label="删除关键词 ${esc(k)}">×</button>` : ""}</span>`;
+  const kw = (k, lang) => `<span class="kw${auto.has(k) ? " kw-auto" : ""}" title="${auto.has(k) ? `关键词太少时由 AI 补充的同义词${edit ? "，点 × 删除" : ""}` : ""}">${esc(k)}${
+    auto.has(k) ? `<i>AI</i>${edit ? `<button type="button" class="kw-x" data-kw="${esc(k)}" data-lang="${lang}" aria-label="删除关键词 ${esc(k)}">×</button>` : ""}` : ""}</span>`;
   const kws = [...(b.keywords_zh || []).map((k) => kw(k, "zh")), ...(b.keywords_en || []).map((k) => kw(k, "en"))];
   const status = b.running ? "搜索中…" : b.last_run_at
     ? `上次搜索 <b>${relTime(b.last_run_at)}</b>（北京时间 ${fmtBJ(b.last_run_at)}）${b.last_new != null ? ` · 新增 <b>${b.last_new}</b> 条` : ""}`
-    : "首次搜索中…";
+    : b.pinned ? "等待首次搜索（下一轮扫描时开始）" : "首次搜索中…";
   return `<div class="board-bar"><div class="kw-list">${kws.join("")}</div>
     <div class="board-status" title="${esc(b.last_status || "")}">${status}</div>
-    <div class="board-acts"><button class="btn sm" type="button" id="bd-run">立即刷新</button><button class="btn sm ghost" type="button" id="bd-edit">编辑板块</button></div></div>`;
+    ${edit ? '<div class="board-acts"><button class="btn sm" type="button" id="bd-run">立即刷新</button><button class="btn sm ghost" type="button" id="bd-edit">编辑板块</button></div>' : ""}</div>`;
 }
 
 function filterBar(events) {
@@ -125,6 +127,18 @@ function foldGroups(list) {
   return out;
 }
 
+// 按热度（含「适合我优先」，它在热度列表上再排）：圆环 = 热度分，和列表顺序一致，不会出现「低分排在高分上面」。
+const showsHeat = () => serverSort(state.sort) === "hot";
+const ring = (ev) => (showsHeat() ? scoreRing(ev.display_score ?? ev.score, "", "热度", heatTitle(ev)) : scoreRing(ev.score));
+
+function scoreNote(ev) {
+  const judged = ev.llm?.opportunity_score;
+  const parts = [];
+  if (showsHeat()) parts.push(`原分 <b>${Math.round(ev.score)}</b>`);
+  if (judged !== undefined && judged !== null) parts.push(`研判 <b>${Math.round(judged)}</b>`);
+  return parts.length ? `<span class="score-note" title="${esc(showsHeat() ? heatTitle(ev) : `原分 ${ev.score}`)}">${parts.join(" · ")}</span>` : "";
+}
+
 function card(ev, fold = null) {
   const below = ev.score < state.threshold;  // 显示全部时低于阈值的灰显
   const kids = fold?.kids || [];
@@ -132,12 +146,12 @@ function card(ev, fold = null) {
     title="${esc(kids.map((k) => k.llm?.headline_zh || k.title_zh || k.title).join("\n"))}">${esc(ev.fold)} 同类 ${kids.length} 条</button>` : "";
   return `<a class="glass ev ${below ? "below" : ""}${fold?.child ? " fold-child" : ""}" href="#/event/${encodeURIComponent(ev.id)}"${
     fold?.child ? ` data-fold-of="${esc(fold.child)}" hidden` : ""}>
-    <div class="ev-top">${scoreRing(ev.score)}
+    <div class="ev-top">${ring(ev)}
       <div style="min-width:0;flex:1">
         <h3 class="ev-title" title="${esc(ev.title)}">${esc(ev.llm?.headline_zh || ev.title_zh || ev.title)}${
           ev.score >= state.candScore && ev.score < state.minScore ? '<span class="cand-badge">候选</span>' : ""}</h3>
         ${(() => { const sub = ev.llm?.what_zh || ev.llm?.one_liner_zh || ev.gist_zh; return sub ? `<div class="ev-gist">${esc(sub)}</div>` : ""; })()}
-        <div class="ev-meta">${barrierChip(ev.barrier_type)}${board === "tech" ? stageChip(ev.stage) + fitBadge(ev.fit) : ""}
+        <div class="ev-meta">${barrierChip(ev.barrier_type)}${board === "tech" ? stageChip(ev.stage) + fitBadge(ev.fit) : ""}${scoreNote(ev)}
           <span>首发 <b style="color:var(--text-2);font-weight:550">${esc(SOURCE_ZH[ev.first_source] || ev.first_source)}</b> · <span title="北京时间 ${fmtBJ(ev.first_seen, true)}">${relTime(ev.first_seen)}</span></span>
         </div>
       </div>
@@ -283,7 +297,7 @@ export async function renderFeed(root, b = "tech") {
     $("#mast-slot", root).innerHTML = heroHTML(board, st0, ev.events, boardSources(stats)) + (cust0 ? boardBar(cust0) : "");
     mountHero(root, board, st0, ev.events);
     const cust = BOARDS[board]?.custom;
-    if (cust) {
+    if (cust && cust.can_edit !== false) {
       $("#bd-edit", root).onclick = () => openBoardModal(cust);
       root.querySelectorAll(".kw-x").forEach((x) => { x.onclick = async () => {
         const lang = x.dataset.lang === "zh" ? "keywords_zh" : "keywords_en";
@@ -298,8 +312,8 @@ export async function renderFeed(root, b = "tech") {
         try { await api.boardRun(cust.id); toast("已开始采集", "1–3 分钟后刷新页面查看", "info"); }
         catch (err) { toast("无法刷新", err.message, "err"); e.target.disabled = false; }
       };
-      if (cust.running || !cust.last_run_at) setTimeout(async () => { await loadMe(); if (location.hash.includes(`/b/${cust.id}`)) dispatchEvent(new Event("fs-boards-changed")); }, 20000);
     }
+    if (cust && (cust.running || !cust.last_run_at)) setTimeout(async () => { await loadMe(); if (location.hash.includes(`/b/${cust.id}`)) dispatchEvent(new Event("fs-boards-changed")); }, 20000);
     mountFilters(root);
     renderList(root);
   } catch (err) {

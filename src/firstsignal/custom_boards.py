@@ -8,6 +8,11 @@ Collection per board (default every 6 hours, FS_CUSTOM_INTERVAL_HOURS):
 Then cluster → rule score (relevance × freshness × authority × heat × cross-source) → cheap LLM judge
 (DeepSeek via OpenRouter when configured) with the board's own description as the lens.
 Events are stored with board "u:<id>" and ids namespaced per board, so they never collide with built-ins.
+
+常驻板块 (pinned boards): a board an admin pinned (`pinned=1`) is shown to every user next to the built-in
+boards. It is the same engine and keeps its "u:<id>" key, so pinning an existing board keeps its events.
+A pinned board belongs to nobody (user_id 0): it uses no one's quota, only admins change it, and deleting
+the account that created it leaves it alone. When more boards are due than a run takes, pinned ones go first.
 """
 
 from __future__ import annotations
@@ -63,6 +68,28 @@ def board_key(board_id: int) -> str:
     return f"u:{board_id}"
 
 
+# Tables keyed by event_id that hold data derived from a board's events (titles, cards, briefs, trends, …).
+EVENT_DERIVED = ("zh_titles", "cards", "launch_briefs", "launch_reviews", "lead_trends", "launch_projects", "launch_tools")
+
+
+def purge_board_data(conn, keys: list[str]) -> dict[str, int]:
+    """Delete the events of custom boards `keys` ("u:<id>") and everything derived from them. Runs inside the
+    caller's transaction; tables that don't exist (yet) are skipped. Returns rows deleted per table."""
+    if not keys:
+        return {}
+    have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if "events" not in have:
+        return {}
+    marks = ",".join("?" * len(keys))
+    sub = f"SELECT id FROM events WHERE board IN ({marks})"
+    out = {}
+    for t in EVENT_DERIVED:
+        if t in have:
+            out[t] = conn.execute(f"DELETE FROM {t} WHERE event_id IN ({sub})", keys).rowcount
+    out["events"] = conn.execute(f"DELETE FROM events WHERE board IN ({marks})", keys).rowcount
+    return out
+
+
 def _clean_kws(v: Any) -> list[str]:
     if isinstance(v, str):
         v = re.split(r"[,，;；\n]+", v)
@@ -100,55 +127,127 @@ class Boards:
         for k in ("keywords_en", "keywords_zh", "sources", "auto_keywords"):
             d[k] = json.loads(d.get(k) or "[]")
         d["board"] = board_key(d["id"])
+        d["pinned"] = bool(d.get("pinned"))
         return d
 
     def list(self, user: dict[str, Any] | None, all_users: bool = False) -> list[dict[str, Any]]:
+        """A user's own boards; every board (pinned ones included, each with its owner's e-mail) in open mode
+        or with all_users. 常驻板块 are nobody's own: see pinned()."""
         if user is None or all_users:
             rows = self.conn.execute("SELECT b.*, u.email AS owner FROM user_boards b LEFT JOIN users u ON u.id=b.user_id ORDER BY b.id")
         else:
-            rows = self.conn.execute("SELECT * FROM user_boards WHERE user_id=? ORDER BY id", (user["id"],))
+            rows = self.conn.execute("SELECT * FROM user_boards WHERE user_id=? AND pinned=0 ORDER BY id", (user["id"],))
         return [self._row(r) for r in rows]
+
+    def pinned(self) -> list[dict[str, Any]]:
+        """常驻板块: what every user sees in the navigation after the built-in boards."""
+        return [self._row(r) for r in self.conn.execute("SELECT * FROM user_boards WHERE pinned=1 ORDER BY id")]
+
+    def pinned_named(self, name: str, except_id: int = 0) -> dict[str, Any] | None:
+        """The pinned board with this name (they are told apart by name: `create_pinned` relies on it)."""
+        r = self.conn.execute("SELECT * FROM user_boards WHERE pinned=1 AND lower(name)=lower(?) AND id<>? ORDER BY id LIMIT 1",
+                              ((name or "").strip()[:30], except_id)).fetchone()
+        return self._row(r) if r else None
 
     def get(self, bid: int) -> dict[str, Any] | None:
         r = self.conn.execute("SELECT * FROM user_boards WHERE id=?", (bid,)).fetchone()
         return self._row(r) if r else None
 
     def owned(self, bid: int, user: dict[str, Any] | None) -> dict[str, Any]:
+        """The board, if `user` may change it: their own, or any board for an admin / in open mode. A pinned
+        board is no user's own — to a normal user it is as untouchable as somebody else's board."""
         b = self.get(bid)
-        if b is None or (user is not None and user.get("role") != "admin" and b["user_id"] != user["id"]):
+        if b is None or (user is not None and user.get("role") != "admin" and (b["pinned"] or b["user_id"] != user["id"])):
             raise AuthError("板块不存在", 404)
         return b
 
-    def create(self, user: dict[str, Any] | None, name: str, description: str = "", keywords_en=None,
-               keywords_zh=None, sources=None) -> dict[str, Any]:
+    def _check_quota(self, user: dict[str, Any]) -> None:
+        limit = int(self.acc.entitlements(user)["custom_boards"])
+        n = self.conn.execute("SELECT COUNT(*) FROM user_boards WHERE user_id=? AND pinned=0", (user["id"],)).fetchone()[0]
+        if n >= limit:
+            raise AuthError(f"每人最多新建 {limit} 个自建板块，删掉不用的板块后可以再建", 403)
+
+    @staticmethod
+    def _new_fields(name: str, description: str, keywords_en, keywords_zh, sources) -> tuple[str, str, str, str, str]:
+        """Validated column values of a new board: name, description, keywords_en, keywords_zh, sources."""
         name = (name or "").strip()[:30]
         if not name:
             raise AuthError("板块名称不能为空")
-        uid = user["id"] if user else 0
-        if user is not None:
-            limit = int(self.acc.entitlements(user)["custom_boards"])
-            n = self.conn.execute("SELECT COUNT(*) FROM user_boards WHERE user_id=?", (uid,)).fetchone()[0]
-            if n >= limit:
-                raise AuthError(f"当前套餐最多 {limit} 个自建板块，升级套餐可以创建更多", 403)
         kw_en, kw_zh = _clean_kws(keywords_en), _clean_kws(keywords_zh)
         if not kw_en and not kw_zh:
             kw_zh = [name]
         srcs = [s for s in (sources or [k for k, v in SEARCHERS.items() if v["default"]]) if s in SEARCHERS]
+        return (name, (description or "").strip()[:500], json.dumps(kw_en, ensure_ascii=False),
+                json.dumps(kw_zh, ensure_ascii=False), json.dumps(srcs))
+
+    def create(self, user: dict[str, Any] | None, name: str, description: str = "", keywords_en=None,
+               keywords_zh=None, sources=None) -> dict[str, Any]:
+        fields = self._new_fields(name, description, keywords_en, keywords_zh, sources)
+        if user is not None:
+            self._check_quota(user)
         with self.conn:
             cur = self.conn.execute(
                 "INSERT INTO user_boards (user_id, name, description, keywords_en, keywords_zh, sources, created_at) VALUES (?,?,?,?,?,?,?)",
-                (uid, name, (description or "").strip()[:500], json.dumps(kw_en, ensure_ascii=False),
-                 json.dumps(kw_zh, ensure_ascii=False), json.dumps(srcs), _iso()))
+                (user["id"] if user else 0, *fields, _iso()))
         return self.get(cur.lastrowid)
 
+    # ── 常驻板块 (callers make sure only an admin gets here) ──
+    def create_pinned(self, name: str, description: str = "", keywords_en=None, keywords_zh=None,
+                      sources=None) -> tuple[dict[str, Any], bool]:
+        """A new pinned board → (board, True). If a pinned board of that name exists it is returned untouched
+        → (board, False), so repeating the call never makes a second one. One conditional INSERT: two callers
+        at the same moment cannot both insert."""
+        fields = self._new_fields(name, description, keywords_en, keywords_zh, sources)
+        with self.conn:
+            cur = self.conn.execute(
+                "INSERT INTO user_boards (user_id, name, description, keywords_en, keywords_zh, sources, created_at, pinned) "
+                "SELECT 0,?,?,?,?,?,?,1 WHERE NOT EXISTS (SELECT 1 FROM user_boards WHERE pinned=1 AND lower(name)=lower(?))",
+                (*fields, _iso(), fields[0]))
+        if cur.rowcount:
+            return self.get(cur.lastrowid), True
+        return self.pinned_named(fields[0]), False
+
+    def pin(self, bid: int) -> dict[str, Any]:
+        """Make an existing board 常驻. Its events stay where they are (same "u:<id>" key); the board leaves its
+        creator (user_id → 0), which frees their quota slot and keeps it out of that account's deletion."""
+        b = self.get(bid)
+        if b is None:
+            raise AuthError("板块不存在", 404)
+        with self.conn:
+            cur = self.conn.execute(
+                "UPDATE user_boards SET pinned=1, user_id=0 WHERE id=? AND NOT EXISTS (SELECT 1 FROM user_boards o "
+                "WHERE o.pinned=1 AND o.id<>user_boards.id AND lower(o.name)=lower(user_boards.name))", (bid,))
+        if not cur.rowcount:
+            dup = self.pinned_named(b["name"], bid)
+            raise AuthError(f"已有同名的常驻板块 #{dup['id'] if dup else '?'}「{b['name']}」，先给其中一个改名", 409)
+        return self.get(bid)
+
+    def unpin(self, bid: int, owner: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Back to an ordinary 自建板块 that belongs to `owner` and counts toward their quota. A pinned board
+        has no owner to fall back to, so with accounts in use one must be named; in open mode (no accounts)
+        every board is ownerless anyway. Events are kept."""
+        b = self.get(bid)
+        if b is None:
+            raise AuthError("板块不存在", 404)
+        if not b["pinned"]:
+            return b
+        if owner is None and self.acc.users_mode():
+            raise AuthError("常驻板块没有所有者：取消常驻时要指定它归哪个账号", 400)
+        if owner is not None:
+            self._check_quota(owner)
+        with self.conn:
+            self.conn.execute("UPDATE user_boards SET pinned=0, user_id=? WHERE id=?", (owner["id"] if owner else 0, bid))
+        return self.get(bid)
+
     def update(self, bid: int, user, **f) -> dict[str, Any]:
-        self.owned(bid, user)
+        old = self.owned(bid, user)
         sets: dict[str, Any] = {}
         if "name" in f and (f["name"] or "").strip():
             sets["name"] = f["name"].strip()[:30]
+            if old["pinned"] and self.pinned_named(sets["name"], bid):
+                raise AuthError(f"已有同名的常驻板块「{sets['name']}」", 409)
         if "description" in f:
             sets["description"] = (f["description"] or "").strip()[:500]
-        old = self.get(bid)
         for k in ("keywords_en", "keywords_zh"):
             if k in f:
                 sets[k] = json.dumps(_clean_kws(f[k]), ensure_ascii=False)
@@ -172,7 +271,7 @@ class Boards:
         self.owned(bid, user)
         with self.conn:
             self.conn.execute("DELETE FROM user_boards WHERE id=?", (bid,))
-            self.conn.execute("DELETE FROM events WHERE board=?", (board_key(bid),))
+            purge_board_data(self.conn, [board_key(bid)])
 
     def mark(self, bid: int, status: str, count: int | None = None, new: int | None = None) -> None:
         with self.conn:
@@ -191,9 +290,10 @@ class Boards:
         return self.get(bid)
 
     def due(self, every_hours: float, limit: int = 10) -> list[dict[str, Any]]:
+        """Boards to collect now, longest-waiting first; 常驻板块 before everyone's own when `limit` cuts the list."""
         cutoff = _iso(datetime.now(timezone.utc) - timedelta(hours=every_hours))
         rows = self.conn.execute("""SELECT * FROM user_boards WHERE enabled=1 AND (last_run_at IS NULL OR last_run_at < ?)
-                                    ORDER BY COALESCE(last_run_at, '') LIMIT ?""", (cutoff, limit))
+                                    ORDER BY pinned DESC, COALESCE(last_run_at, '') LIMIT ?""", (cutoff, limit))
         return [self._row(r) for r in rows]
 
 
@@ -430,6 +530,12 @@ def run_board(board: dict[str, Any], store, es, boards: Boards, now: datetime | 
             ev.board = key
             scored.append((ev, score(ev, board, now)))
         scored.sort(key=lambda p: p[1].total, reverse=True)
+        # one hot topic, one card (stories.py), as on the market boards
+        from .stories import Stories
+        story_on = os.environ.get("FS_STORY_MERGE", "1") != "0"
+        if story_on:
+            Stories(store.conn).release_grown(key, events)
+        members = set(Stories(store.conn).links(key)) if story_on else set()
         top_n = int(os.environ.get("FS_LLM_TRIAGE_CUSTOM", "12"))
         verdicts: dict[str, dict[str, Any]] = {}
         todo: list[Event] = []
@@ -437,7 +543,7 @@ def run_board(board: dict[str, Any], store, es, boards: Boards, now: datetime | 
             cached = es.get_llm(ev.id)
             if cached and cached.get("_n_items") == len(ev.items):
                 verdicts[ev.id] = cached
-            elif use_llm and len(todo) < top_n and bd.total >= 25:
+            elif use_llm and ev.canonical_key not in members and len(todo) < top_n and bd.total >= 25:
                 todo.append(ev)
         calls = len(todo)
         from . import llm
@@ -458,6 +564,11 @@ def run_board(board: dict[str, Any], store, es, boards: Boards, now: datetime | 
         es.save_events(scored, "custom", now)  # rows must exist before verdicts can be attached
         for eid, x in verdicts.items():
             es.set_llm(eid, x)
+        if story_on:
+            try:
+                log.info("story merge %s: %s", key, Stories(store.conn).run(now, board=key, judge=use_llm))
+            except Exception as e:  # never break the run
+                log.warning("story merge %s: %s: %s", key, type(e).__name__, e)
         new = sum(ev.id not in before for ev, _ in scored)
         by_src = " ".join(f"{SRC_SHORT.get(k, k)} {v}" for k, v in sorted(stats.items(), key=lambda kv: -kv[1])
                           if k != "brave_requests" and v)

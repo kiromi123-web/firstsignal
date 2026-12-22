@@ -102,14 +102,14 @@ def test_gives_up_after_retries_and_does_not_retry_client_errors(env, monkeypatc
 def test_cn_board_prompt_and_per_board_verdict_version():
     from firstsignal import markets
     assert "参考判例" in markets.SYSTEMS["cn"] and markets.SYSTEMS["cn"].endswith("\n")
-    assert markets.verdict_version("cn") == 3 and markets.verdict_version("stocks") == markets.MARKET_VERSION
+    assert markets.verdict_version("cn") == 5 and markets.verdict_version("stocks") == markets.MARKET_VERSION
     old = {"_v": 2, "_n_items": 1}
     assert markets._fresh(old, 1, "stocks") and not markets._fresh(old, 1, "cn")  # cn verdicts get re-judged
-    assert markets._fresh({"_v": 3, "_n_items": 1}, 1, "cn")
+    assert not markets._fresh({"_v": 3, "_n_items": 1}, 1, "cn") and markets._fresh({"_v": 5, "_n_items": 1}, 1, "cn")
 
 
 def test_system_prompt_ships_and_checks_are_kept():
-    assert "checks" in llm.SYSTEM and "opportunity_score" in llm.SYSTEM and len(llm.SYSTEM) > 3000
+    assert "checks" in llm.SYSTEM and "strength" in llm.SYSTEM and "独立产品赚钱" in llm.SYSTEM and len(llm.SYSTEM) > 3000
     out = llm._parse('{"checks": {"paid": "自述", "red_line": "否"}, "opportunity_score": 52, "barrier_type": "复刻差", '
                      '"one_liner_zh": "a", "barrier_desc_zh": "b", "bridge_ideas_zh": ["c"], "risk_zh": "d"}')
     assert out["checks"] == {"paid": "自述", "red_line": "否"} and out["opportunity_score"] == 52

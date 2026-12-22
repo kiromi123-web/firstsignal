@@ -1097,7 +1097,7 @@ def run_due_reviews(store: Store, es: Any, min_score: float, now: datetime | Non
     lx = Launch(store)
     wanted = {r[0] for r in lx.conn.execute("SELECT DISTINCT event_id FROM launch_projects")}
     wanted |= {r[0] for r in lx.conn.execute("SELECT DISTINCT event_id FROM cards WHERE lens NOT IN ('stocks','crypto','cn')")}
-    wanted |= {r[0] for r in lx.conn.execute("SELECT id FROM events WHERE board='tech' AND score >= ?", (min_score,))}
+    wanted |= {r[0] for r in lx.conn.execute("SELECT id FROM events WHERE board='tech' AND merged_into IS NULL AND score >= ?", (min_score,))}
     done_days: dict[str, set[int]] = {}
     for r in lx.conn.execute("SELECT event_id, day FROM launch_reviews"):
         done_days.setdefault(r[0], set()).add(r[1])

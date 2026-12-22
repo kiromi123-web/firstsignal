@@ -69,8 +69,10 @@ def display_score(ev: dict[str, Any], now: datetime | None = None) -> float:
 
 
 def annotate(ev: dict[str, Any], now: datetime | None = None) -> dict[str, Any]:
-    """Adds `last_active` (ISO) and `display_score` (sort key only — the UI shows `score`)."""
+    """Adds `last_active` (ISO), `display_score` (the 按热度 sort key, shown on the card as 热度 next to the stored
+    score) and `half_life_h` (so the card can say how the heat was worked out)."""
     last = last_activity(ev)
     ev["last_active"] = last.astimezone(timezone.utc).isoformat() if last else None
     ev["display_score"] = round(display_score(ev, now), 3)
+    ev["half_life_h"] = half_life_hours(ev.get("board"))
     return ev

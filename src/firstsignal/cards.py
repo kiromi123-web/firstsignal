@@ -14,8 +14,10 @@ PENDING = "待 LLM 补充"
 LAYER_ZH = {"fact": "事实层", "primary": "一手", "money": "收入层", "hype": "扩散", "diffusion": "扩散",
             "discussion": "讨论", "zh": "中文圈"}
 COMP_ZH = {"freshness": "早（信息差）", "evidence": "证据强度", "velocity": "增速",
-           "barrier": "门槛", "demand": "需求", "risk": "合规风险", "spread": "扩散广度"}
+           "barrier": "门槛", "demand": "需求", "risk": "合规风险", "spread": "扩散广度",
+           "llm": "LLM 研判", "rule": "规则分（只微调 ±6）"}
 METRIC_ZH = {"points": "HN 分", "num_comments": "评论", "stars": "star", "forks": "fork",
+             "stars_week": "一周涨星", "stars_today": "今日涨星", "stars_per_day": "涨星/天",
              "score": "赞", "likes": "赞", "retweets": "转发", "lines_changed": "变更行"}
 
 

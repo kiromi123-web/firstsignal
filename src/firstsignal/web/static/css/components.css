@@ -88,6 +88,9 @@ button.chip.on { opacity: 1; box-shadow: 0 0 0 1px var(--c), 0 0 18px -6px var(-
   font-weight: 700; font-size: 16px; font-variant-numeric: tabular-nums; color: var(--text);
 }
 .ring.lg { width: 112px; height: 112px; } .ring.lg .num { font-size: 34px; }
+.ring.has-lbl .num { padding-bottom: 9px; }
+.ring .lbl { position: absolute; left: 0; right: 0; bottom: 11px; text-align: center; font-size: 9.5px; line-height: 1; color: var(--muted); letter-spacing: 0.04em; }
+.score-note b { color: var(--text-2); font-weight: 600; }
 .badge {
   display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 6px;
   font-size: 12px; font-weight: 650; color: var(--c); background: color-mix(in srgb, var(--c) 14%, transparent);

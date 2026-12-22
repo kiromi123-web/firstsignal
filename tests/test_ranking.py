@@ -102,6 +102,7 @@ def test_hot_sort_puts_fresh_lead_above_old_high_score(es):
     assert ids == ["old-topic-live", "fresh", "old-high"]
     ev = es.list_events(sort="hot", now=NOW)[0]
     assert ev["score"] == 65 and ev["display_score"] < 65 and ev["last_active"].startswith("2026-12-18T10:00")
+    assert ev["half_life_h"] == ranking.half_life_hours("tech")   # the card explains 热度 = 原分 × 0.5^(h / half-life)
 
 
 def test_score_sort_matches_old_behaviour(es):

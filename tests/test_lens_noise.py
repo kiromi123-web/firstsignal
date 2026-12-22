@@ -24,10 +24,11 @@ def test_funding_amount_is_not_revenue():
     assert any("融资" in r for r in funded.reasons)
 
 
-def test_capital_flight_post_is_penalized():
+def test_capital_flight_post_is_tagged_not_penalized():
     bd = Lens.load().score(_event("这个月赚了 32W 刀，怎么运回国", source="v2ex", layer="zh"), now=NOW)
-    assert bd.components["risk"] < 10
+    assert bd.components["risk"] == 10 and bd.hits["risk_flagged"] == ["运回国"]
 
 
-def test_underground_bank_is_dropped():
-    assert Lens.load().score(_event("地下钱庄换汇渠道", source="v2ex", layer="zh"), now=NOW) is None
+def test_underground_bank_is_kept_with_a_tag():
+    bd = Lens.load().score(_event("地下钱庄换汇渠道", source="v2ex", layer="zh"), now=NOW)
+    assert bd is not None and bd.hits["risk_severe"] == ["地下钱庄"] and any("地下钱庄" in r for r in bd.reasons)

@@ -101,11 +101,21 @@ class SECEdgarSource(Source):
 # Halt reason codes (nasdaqtrader.com/Trader.aspx?id=TradeHaltCodes)
 HALT_REASON = {
     "T1": "待公布重大消息", "T2": "消息已发布", "T3": "消息与恢复时间公布", "T5": "单只股票交易暂停",
-    "T6": "异常市场活动", "T7": "报价/交易问题", "T8": "ETF 问题", "T12": "交易所要求补充信息",
+    "T6": "异常市场活动", "T7": "波动暂停后仅恢复报价", "T8": "ETF 问题", "T12": "交易所要求补充信息",
     "H4": "不符合上市要求", "H9": "未按时提交定期报告", "H10": "SEC 暂停交易", "H11": "监管关注",
     "O1": "运营原因", "IPO1": "IPO 未开盘", "M1": "公司行动", "M2": "无报价", "LUDP": "波动熔断暂停",
-    "LUDS": "波动熔断（直落）", "MWC1": "市场级熔断", "D": "退市",
+    "LUDS": "波动熔断（直落）", "M": "波动熔断暂停（交易所挂牌证券）", "MWC1": "市场级熔断", "D": "退市",
 }
+# Halts that tell nothing about the company: no card by default (params.skip_codes replaces the list).
+#   LUDP / LUDS / M / T5 / T7  volatility pauses (limit up-limit down and the single-stock pause before it):
+#                              hundreds a day
+#   M1  corporate action: placed the evening before a reverse split / symbol or CUSIP change takes effect and
+#       lifted the next session — 12 of the top 16 stocks cards on 2026-12-21 (20:56 ET batch), again on 12-17
+#   M2  quotation not available
+# Codes are whole words. "M" is a code of its own (the volatility pause of an exchange-listed issue), not the
+# M family: it never covered M1 / M2, and as a prefix it would also drop MWC1 (market-wide circuit breaker).
+# lenses/stocks.yaml (halts.codes.routine) scores the same codes as routine for items stored before the skip.
+ROUTINE_HALT_CODES = ("LUDP", "LUDS", "M", "M1", "M2", "T5", "T7")
 NDAQ = "{http://www.nasdaqtrader.com/}"
 
 
@@ -132,8 +142,7 @@ class NasdaqHaltsSource(Source):
 
     def __init__(self, config: dict[str, Any] | None = None, client: httpx.Client | None = None):
         cfg = config or {}
-        # LUDP/LUDS = 5-minute volatility pauses: hundreds a day, mostly noise.
-        self.skip_codes: set[str] = set(cfg.get("skip_codes", ["LUDP", "LUDS", "M"]))
+        self.skip_codes: set[str] = {str(c).strip().upper() for c in cfg.get("skip_codes", ROUTINE_HALT_CODES)}
         self.client = make_client(client)
 
     def fetch(self, since: datetime) -> list[RawItem]:
@@ -143,7 +152,7 @@ class NasdaqHaltsSource(Source):
         cutoff, out = aware(since), []
         for it in root.iter("item"):
             g = lambda tag: (it.findtext(f"{NDAQ}{tag}") or "").strip()  # noqa: E731
-            sym, code = g("IssueSymbol"), g("ReasonCode")
+            sym, code = g("IssueSymbol"), g("ReasonCode").upper()
             if not sym or code in self.skip_codes:
                 continue
             ts = _us_eastern(g("HaltDate"), g("HaltTime"))

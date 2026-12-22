@@ -121,7 +121,7 @@ def test_skydive_posts_merge_into_one_topic_event_that_reaches_the_board():
     bd = Lens.load().score(ev, store=st, now=NOW)
     assert bd.total >= 60, bd.reasons
     assert bd.barrier_type == "访问门槛"
-    assert any("OpenAI" in r and "不对中国大陆" in r for r in bd.reasons)
+    assert any("OpenAI" in r and "不对国内" in r for r in bd.reasons)
     assert any(r.startswith("复刻差：已冒出") for r in bd.reasons)
     assert any("douyin_hot" in r for r in bd.reasons)
 
@@ -146,11 +146,12 @@ def test_emergent_topic_is_persisted_and_keeps_merging_after_the_burst():
     assert emergent.refresh(st, later + timedelta(days=emergent.ACTIVE_DAYS + 1)) == {}
 
 
-def test_one_risky_post_does_not_drop_a_big_topic():
+def test_risky_posts_stay_in_a_big_topic_as_a_tag():
     st = store_with(SKYDIVE)
     found = emergent.refresh(st, NOW)
     extra = [it("x", "Skydive 跑分 实测", 3), it("reddit_arctic", "Skydive fraud warning", 3)]
     ev = next(e for e in cluster([i for i in SKYDIVE + extra if board_of(i) == "tech"], emergent=found)
               if e.canonical_key == "topic:skydive")
     bd = Lens.load().score(ev, now=NOW)
-    assert bd is not None and any("已剔除" in r for r in bd.reasons)
+    assert bd is not None and any(r.startswith("风险标签：") and "跑分" in r for r in bd.reasons)
+    assert set(bd.hits["risk_severe"]) == {"跑分", "fraud"}                # scored with the risky posts in it

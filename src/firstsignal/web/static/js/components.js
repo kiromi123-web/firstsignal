@@ -2,14 +2,24 @@
 import { icon, srcIcon } from "./icons.js";
 import { BARRIER_HINT, BARRIER_LABEL, SOURCE_ZH, barrierCls, esc, scoreCls, stages } from "./util.js";
 
-export function scoreRing(score, size = "") {
+/** `label`: a word under the number (「热度」 when the ring shows the decayed score); `title`: the tooltip. */
+export function scoreRing(score, size = "", label = "", title = "") {
   const r = 22, c = 2 * Math.PI * r;
   const off = c * (1 - Math.max(0, Math.min(100, score)) / 100);
-  return `<div class="ring ${size} score ${scoreCls(score)}" title="${esc(score)} 分">
+  return `<div class="ring ${size} score ${scoreCls(score)}${label ? " has-lbl" : ""}" title="${esc(title || `${score} 分`)}">
     <svg viewBox="0 0 54 54"><circle class="track" cx="27" cy="27" r="${r}" fill="none" stroke-width="4.5"/>
     <circle class="bar" cx="27" cy="27" r="${r}" fill="none" stroke-width="4.5" stroke-linecap="round"
       stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${off.toFixed(2)}"/></svg>
-    <div class="num">${Math.round(score)}</div></div>`;
+    <div class="num">${Math.round(score)}</div>${label ? `<div class="lbl">${esc(label)}</div>` : ""}</div>`;
+}
+
+/** 按热度 shows the decayed score; this says how it came from the stored one. */
+export function heatTitle(ev) {
+  const hot = ev.display_score ?? ev.score;
+  const hours = ev.last_active ? Math.max(0, (Date.now() - new Date(ev.last_active).getTime()) / 3600e3) : null;
+  const factor = ev.score > 0 ? hot / ev.score : 1;
+  return `热度 ${Math.round(hot)} = 原分 ${Math.round(ev.score)} × ${factor.toFixed(2)}` +
+    (hours === null ? "" : `（${Math.round(hours)} 小时没有新动静${ev.half_life_h ? `，每 ${Math.round(ev.half_life_h)} 小时减半` : ""}）`);
 }
 
 export const barrierChip = (t) => `<span class="chip ${barrierCls(t)}" title="${esc(BARRIER_HINT[t] || "")}">${esc(BARRIER_LABEL[t] || t || "无")}</span>`;

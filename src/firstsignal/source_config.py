@@ -41,10 +41,12 @@ SOURCE_ENV: dict[str, dict[str, bool]] = {
     "metaads": {"META_ADS_TOKEN": True},
     "reddit": {"REDDIT_CLIENT_ID": True, "REDDIT_CLIENT_SECRET": True, "REDDIT_USER_AGENT": True},
     "x": {"X_BEARER_TOKEN": True},
+    "reddit_apify": {"APIFY_TOKEN": True},
     "brave_search": {"BRAVE_API_KEY": True},
     "polygon_movers": {"POLYGON_API_KEY": True},
     "producthunt": {"PRODUCTHUNT_TOKEN": False},
     "github": {"GITHUB_TOKEN": False},
+    "github_trending": {"GITHUB_TOKEN": False},
     "huggingface": {"HF_TOKEN": False},
     "v2ex": {"V2EX_TOKEN": False},
 }

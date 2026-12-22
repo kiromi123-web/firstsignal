@@ -139,3 +139,5 @@ body.ai-open .ai-panel { transform: none; }
 .ai-gate .row { display: flex; gap: 8px; } .ai-gate input { flex: 1; }
 .ai-gate .err { color: var(--red); font-size: 12px; min-height: 1em; }
 @media (max-width: 600px) { :root { --ai-w: 100vw; } }
+.ai-privacy { font-size: 11px; color: var(--muted); padding: 0 4px 6px; line-height: 1.4; }
+.ai-privacy[hidden] { display: none; }

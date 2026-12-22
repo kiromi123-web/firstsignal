@@ -10,11 +10,15 @@ Promoted topics are persisted (emergent_topics table) so later items keep mergin
 part of the baseline. Vendor attribution comes from adjacency ("OpenAI Skydive", "OpenAI 推出 Skydive");
 terms that mostly appear next to a stronger topic ("Freefall – alternative to OpenAI Skydive") are
 satellites of it, not topics of their own.
+
+A second, separate way in: the name of a repo the GitHub sources flagged as hot, corroborated by posts over
+a week (repo_topics.py). Such a topic carries its repo in `stats` and is stored in the same table.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import re
 import sqlite3
 from collections import Counter, defaultdict
@@ -23,6 +27,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Iterable
 
 from .storage import Store
+
+log = logging.getLogger("firstsignal.emergent")
 
 WINDOW_HOURS = 48
 BASELINE_DAYS = 14
@@ -33,6 +39,7 @@ BURST_RATIO = 5.0  # recent share of items must be >= 5x the baseline share
 PROPER_MIN = 0.6  # share of informative occurrences that look like a name
 ACTIVE_DAYS = 10  # persisted topics keep merging this long after their last mention
 SATELLITE_SHARE = 0.6  # >= this share of a term's items also name a stronger topic → satellite
+REPO_STATS = ("repo", "homepage", "desc", "vocab", "rule")  # a project topic's stats (repo_topics.py); a burst re-detection keeps them
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS emergent_topics (
@@ -132,6 +139,11 @@ class EmergentTopic:
     stats: dict = field(default_factory=dict)
 
     @property
+    def repo(self) -> str | None:
+        """"owner/repo" when the topic is a project's name vouched for by its hot repo (repo_topics.py)."""
+        return self.stats.get("repo") or None
+
+    @property
     def pattern(self) -> re.Pattern:
         words = [re.escape(w) for w in self.key.split("-")]
         return re.compile(r"(?<![A-Za-z0-9])" + r"[\s\-]?".join(words) + r"(?![A-Za-z0-9])", re.I)
@@ -199,9 +211,12 @@ class _Acc:
 
 
 def _rows(conn: sqlite3.Connection, since: datetime, until: datetime) -> list[tuple]:
+    # hot-repo items (sources/github.py) are our own headline about a repo, written in Chinese around its
+    # name: counted here they would vote for the very names repo_topics.py is meant to check separately
     return conn.execute(
         """SELECT source, external_id, title, published_at, json_extract(metrics, '$.board'), url
-           FROM raw_items WHERE published_at >= ? AND published_at < ?""",
+           FROM raw_items WHERE published_at >= ? AND published_at < ?
+           AND NOT (source = 'github' AND external_id LIKE '%#hot-%')""",
         (since.astimezone(timezone.utc).isoformat(), until.astimezone(timezone.utc).isoformat())).fetchall()
 
 
@@ -338,6 +353,8 @@ def refresh(store: Store | sqlite3.Connection, now: datetime | None = None) -> d
         for k, t in found.items():
             prev = known.get(k)
             vendor = t.vendor or (prev.vendor if prev else None)
+            if prev is not None and prev.repo:  # a project topic that now also bursts stays tied to its repo
+                t.stats = {**{s: prev.stats[s] for s in REPO_STATS if s in prev.stats}, **t.stats}
             conn.execute(
                 """INSERT INTO emergent_topics (key, name, vendor, region_locked, first_seen, last_seen, stats_json)
                    VALUES (?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET name=excluded.name,
@@ -351,4 +368,12 @@ def refresh(store: Store | sqlite3.Connection, now: datetime | None = None) -> d
                 continue
             if any(t.pattern.search(clean_title(r[2])) for r in rows):
                 conn.execute("UPDATE emergent_topics SET last_seen=? WHERE key=?", (ts, k))
+    # Project names: a hot repo's name, corroborated by posts over a week (repo_topics.py). The burst rule
+    # above is untouched; a failure here must not cost the run its burst topics.
+    try:
+        from . import repo_topics
+        projects, _ = repo_topics.corroborate(conn, now, known)  # `known`: what was a topic before this run
+        repo_topics.persist(conn, projects, now)
+    except Exception as e:
+        log.warning("project topics: %s: %s", type(e).__name__, str(e)[:200])
     return load_active(conn, now)
